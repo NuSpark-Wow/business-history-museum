@@ -459,7 +459,7 @@ h4{font-family:"Playfair Display",Georgia,serif;color:var(--copper);font-size:20
 
 /* company */
 .cohead{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
-.exhibits{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:14px 0 6px}
+.exhibits{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin:14px 0 6px}
 .exb{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:8px 6px;text-align:center;font-size:13px;font-weight:700;color:var(--teal);line-height:1.25;min-height:64px}
 .exb i{display:block;font-size:22px;color:var(--copper);margin-bottom:2px}
 .exb .n{font-size:11px;color:var(--muted);font-weight:800}
@@ -607,10 +607,14 @@ figcaption{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.35}
 .lwlb .dl{border:1px solid var(--copper2);background:transparent;color:var(--copper2);border-radius:999px;padding:9px 18px;font:inherit;font-weight:700;cursor:pointer}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--teal);color:#fff;padding:10px 18px;border-radius:24px;font-weight:700;font-size:14px;z-index:99998;box-shadow:0 8px 20px rgba(0,0,0,.3)}
 .reading{background:#fff4d6!important;border-radius:6px;box-shadow:0 0 0 4px #fff4d6}
+/* Main Street through the decades (decorative) */
+.streetband{opacity:.38;margin-top:6px;pointer-events:none;line-height:0}
+.streetband .street{display:block;width:100%;height:auto}
+@media print{.streetband{display:none}}
 .foot{text-align:center;font-size:12.5px;color:var(--muted);padding:10px 16px 18px;border-top:1px solid var(--line)}
 
-@media (max-width:860px){.wings,.cats,.cos,.eras{grid-template-columns:repeat(2,1fr)}.exhibits{grid-template-columns:repeat(4,1fr)}.twocol{grid-template-columns:1fr}.lostgrid{grid-template-columns:repeat(2,1fr)}.prices{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:600px){.banner{grid-template-columns:repeat(4,minmax(0,1fr))}.hdr h1{font-size:32px}.view{padding:16px 14px 24px}.exhibits{grid-template-columns:repeat(3,1fr)}.items,.wl,.people,.gal,.rounds{grid-template-columns:1fr}.media{float:none;width:100%;max-width:none;margin:0 0 12px}.lostgrid{grid-template-columns:1fr}.vs{grid-template-columns:1fr}.vs .vsb{text-align:center}h2{font-size:26px}}
+@media (max-width:860px){.wings,.cats,.cos,.eras{grid-template-columns:repeat(2,1fr)}.exhibits{grid-template-columns:repeat(2,1fr)}.twocol{grid-template-columns:1fr}.lostgrid{grid-template-columns:repeat(2,1fr)}.prices{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:600px){.banner{grid-template-columns:repeat(4,minmax(0,1fr))}.hdr h1{font-size:32px}.view{padding:16px 14px 24px}.exhibits{grid-template-columns:repeat(2,1fr)}.items,.wl,.people,.gal,.rounds{grid-template-columns:1fr}.media{float:none;width:100%;max-width:none;margin:0 0 12px}.lostgrid{grid-template-columns:1fr}.vs{grid-template-columns:1fr}.vs .vsb{text-align:center}h2{font-size:26px}}
 @media print{.controls,.banner,.ai-area,.reportbar,.exhibits,.lwlb{display:none!important}}
 </style>
 </head>
@@ -622,7 +626,7 @@ figcaption{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.35}
    <span class="tag">LEARN...WOW! · BUSINESS HISTORY</span>
    <h1>The Business History Museum</h1>
    <p class="sub">Explore the businesses that shaped the way we live.</p>
-   <div class="plaque">32 galleries · 256 companies · Gone or Grown?</div>
+   <div class="plaque">32 galleries · 256 companies · 14 exhibits each · Gone or Grown?</div>
   </div>
   <div class="controls" id="controls">
    <button type="button" id="bListen"><i class="ti ti-volume"></i> Listen</button>
@@ -631,13 +635,36 @@ figcaption{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.35}
    <button type="button" id="bRestart">Restart</button>
    <button type="button" id="bClose">Close</button>
    <button type="button" id="bStart"><i class="ti ti-home"></i> Back to Start</button>
-   <select id="voicePick" aria-label="Museum guide voice"><option value="m4">Guide: Bill</option><option value="f5">Guide: Matilda</option></select>
+   <select id="voicePick" aria-label="Museum guide voice"><option value="m4">Guide: Bill</option><option value="m1">Guide: Brian</option><option value="f6">Guide: Emily</option><option value="f3">Guide: Megan</option></select>
    <button type="button" class="sz" data-sz="15" aria-label="Smaller text">A-</button>
    <button type="button" class="sz" data-sz="17" aria-label="Normal text">A</button>
    <button type="button" class="sz" data-sz="19" aria-label="Bigger text">A+</button>
   </div>
   <div class="say" id="say" aria-live="polite">Welcome! Pick a gallery, choose a company, and see whether it's Gone or Grown.</div>
   <div class="view" id="view"></div>
+  <div class="streetband"><svg class="street" viewBox="0 0 1220 140" preserveAspectRatio="xMidYMax meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<rect y="118" width="1220" height="22" fill="#9a9a94"/><rect y="114" width="1220" height="5" fill="#c9bfa8"/>
+<g stroke="#fff" stroke-width="2" stroke-dasharray="14 12" opacity=".7"><line x1="0" y1="130" x2="1220" y2="130"/></g>
+<!-- 1900s: general store + horse and buggy -->
+<g><rect x="20" y="40" width="150" height="74" fill="#b8692e"/><polygon points="12,42 95,14 178,42" fill="#7a4a24"/><rect x="40" y="52" width="110" height="12" fill="#f3ead8"/><rect x="40" y="72" width="34" height="30" fill="#cfe3e6"/><rect x="116" y="72" width="34" height="30" fill="#cfe3e6"/><rect x="82" y="70" width="26" height="44" fill="#5a3a23"/>
+<rect x="190" y="96" width="44" height="14" rx="3" fill="#3a2a1a"/><circle cx="198" cy="114" r="7" fill="none" stroke="#3a2a1a" stroke-width="3"/><circle cx="226" cy="114" r="9" fill="none" stroke="#3a2a1a" stroke-width="3"/><path d="M234 100 l18 0 l6 -14 l10 0 l-4 10 l0 18 m-26 -14 l0 14" stroke="#5a3a23" stroke-width="5" fill="none"/>
+<text x="95" y="10" font-size="11" font-family="Georgia" fill="#5d646d" text-anchor="middle">1900s</text></g>
+<!-- 1920s: Model T and brick department store -->
+<g><rect x="290" y="22" width="160" height="92" fill="#c9a37a"/><g fill="#0f4c5c"><rect x="304" y="32" width="22" height="16"/><rect x="336" y="32" width="22" height="16"/><rect x="368" y="32" width="22" height="16"/><rect x="400" y="32" width="22" height="16"/><rect x="304" y="58" width="22" height="16"/><rect x="336" y="58" width="22" height="16"/><rect x="368" y="58" width="22" height="16"/><rect x="400" y="58" width="22" height="16"/></g><rect x="290" y="80" width="160" height="6" fill="#a23b2a"/><rect x="352" y="88" width="36" height="26" fill="#5a3a23"/>
+<g fill="#22252a"><rect x="460" y="92" width="46" height="16" rx="2"/><rect x="470" y="78" width="26" height="16" rx="2"/></g><circle cx="470" cy="112" r="7" fill="#22252a"/><circle cx="498" cy="112" r="7" fill="#22252a"/>
+<text x="370" y="14" font-size="11" font-family="Georgia" fill="#5d646d" text-anchor="middle">1920s</text></g>
+<!-- 1950s: diner + tailfin car -->
+<g><rect x="540" y="60" width="170" height="54" rx="24" fill="#c7d3d6"/><rect x="540" y="76" width="170" height="7" fill="#a23b2a"/><g fill="#fff7e0"><rect x="556" y="64" width="22" height="11"/><rect x="584" y="64" width="22" height="11"/><rect x="644" y="64" width="22" height="11"/><rect x="672" y="64" width="22" height="11"/></g><rect x="612" y="60" width="24" height="54" fill="#5a3a23"/><rect x="590" y="36" width="70" height="18" rx="3" fill="#0f4c5c"/>
+<path d="M720 108 q4 -14 24 -14 l20 -10 l34 0 l14 10 l22 2 l8 -8 l0 20 z" fill="#e0a46c"/><circle cx="744" cy="112" r="7" fill="#22252a"/><circle cx="800" cy="112" r="7" fill="#22252a"/>
+<text x="625" y="28" font-size="11" font-family="Georgia" fill="#5d646d" text-anchor="middle">1950s</text></g>
+<!-- 1970s-80s: mall + station wagon -->
+<g><rect x="860" y="56" width="150" height="58" fill="#d8cdb4"/><rect x="860" y="56" width="150" height="10" fill="#b8692e"/><rect x="900" y="76" width="70" height="38" fill="#9fb8bd"/><rect x="930" y="40" width="10" height="16" fill="#9c917a"/>
+<rect x="1018" y="94" width="66" height="16" rx="3" fill="#7a5032"/><rect x="1026" y="82" width="50" height="14" rx="2" fill="#7a5032"/><rect x="1030" y="85" width="44" height="8" fill="#cfe3e6"/><circle cx="1032" cy="112" r="7" fill="#22252a"/><circle cx="1070" cy="112" r="7" fill="#22252a"/>
+<text x="935" y="34" font-size="11" font-family="Georgia" fill="#5d646d" text-anchor="middle">1970s</text></g>
+<!-- today: big box + electric car + delivery van -->
+<g><rect x="1100" y="50" width="110" height="64" fill="#e3e6e8"/><rect x="1100" y="50" width="110" height="12" fill="#0f4c5c"/><rect x="1130" y="84" width="40" height="30" fill="#9fb8bd"/><path d="M1150 112 q2 -12 16 -13 l10 -7 l22 0 l10 8 q10 2 10 12 z" fill="#16697a"/><circle cx="1164" cy="112" r="6" fill="#22252a"/><circle cx="1200" cy="112" r="6" fill="#22252a"/>
+<text x="1150" y="44" font-size="11" font-family="Georgia" fill="#5d646d" text-anchor="middle">Today</text></g>
+</svg></div>
   <div class="foot">Real photos come from free public archives (Library of Congress, Wikimedia Commons) and are shown only when they match the company; credits appear under each one. AI pictures are labeled as AI. Meet the Founder conversations are simulated and based on the historical record.</div>
  </div>
 </div>
@@ -708,12 +735,12 @@ function catIndex(catName) {
 }
 
 const ERAS = [
- { n: 'First American Businesses', y: '1763–1789' }, { n: 'Mills, Factories & First Banks', y: '1790–1815' },
- { n: 'Canals & Railroads', y: '1816–1843' }, { n: 'Gold, Telegraph & Oil', y: '1844–1859' },
- { n: 'Business in the Civil War', y: '1860–1877' }, { n: 'The Gilded Age Giants', y: '1878–1898' },
- { n: 'Trusts & Trustbusters', y: '1899–1912' }, { n: 'Assembly Lines & the Roaring Twenties', y: '1913–1929' },
- { n: 'The Crash & the Depression', y: '1929–1939' }, { n: 'War Production & the Postwar Boom', y: '1940–1972' },
- { n: 'Oil Shocks, Takeovers & Breakups', y: '1973–1995' }, { n: 'Digital Age to AI', y: '1996–today' }
+ { n: 'Colonial Merchants to a New Nation', y: '1700s–1789' }, { n: 'Early Factories & the First Banks', y: '1790–1819' },
+ { n: 'Steamboats, Canals & the First Railroads', y: '1820–1847' }, { n: 'Gold Rush, Telegraph & the First Oil Wells', y: '1848–1860' },
+ { n: 'The Civil War & Rebuilding', y: '1861–1877' }, { n: 'The Gilded Age Giants', y: '1878–1900' },
+ { n: 'Trusts & Trustbusters', y: '1901–1913' }, { n: 'Assembly Lines & the Roaring Twenties', y: '1914–1929' },
+ { n: 'The Crash & the Depression', y: '1929–1941' }, { n: 'War Production & the Postwar Boom', y: '1941–1960' },
+ { n: 'Suburbs, Malls & Oil Shocks', y: '1961–1980' }, { n: 'Computers, the Internet & AI', y: '1981–today' }
 ];
 
 const EXH = [
@@ -725,8 +752,10 @@ const EXH = [
  { id: 'model', n: 'The Business Model', ic: 'ti-coin' },
  { id: 'competition', n: 'The Competition', ic: 'ti-swords' },
  { id: 'prices', n: 'Remember the Prices', ic: 'ti-receipt' },
+ { id: 'remember', n: 'Remember These?', ic: 'ti-heart' },
  { id: 'wins', n: 'Successes & Mistakes', ic: 'ti-scale' },
  { id: 'wherenow', n: 'Where Are They Now?', ic: 'ti-map-pin-question' },
+ { id: 'facts', n: 'Memorable Facts', ic: 'ti-bulb' },
  { id: 'quiz', n: 'Test Your Knowledge', ic: 'ti-checklist' },
  { id: 'ask', n: 'Ask Mr. Paul', ic: 'ti-message-circle-question' }
 ];
@@ -796,7 +825,7 @@ function home() {
   nav(); state = { view: 'home' };
   let n = 0;
   let h = `<h2>Welcome to the Museum</h2>
-  <p class="lead">32 galleries of American business history. Each gallery opens with the story of its industry, then you pick a company and walk through 12 exhibits, ending with the big question: <b>Gone or Grown?</b></p>
+  <p class="lead">32 galleries of American business history. Each gallery opens with the story of its industry, then you pick a company and walk through 14 exhibits, ending with the big question: <b>Gone or Grown?</b></p>
   <div class="wings">${WINGS.map(w => `<button class="wing" data-wing="${w.id}"><i class="ti ${w.ic}"></i><b>${w.t}</b><span>${w.s}</span></button>`).join('')}</div>
   <div class="ownbox"><label for="own">Choose Your Own Business</label>
    <div class="ex">Type any company: a chain you grew up with, a brand you miss, or a giant you're curious about (for example: Howard Johnson's, Circuit City, Sears)</div>
@@ -812,8 +841,8 @@ function home() {
 async function lobby(gi, ci) {
   const id = nav(); const g = GROUPS[gi], c = g.cats[ci];
   state = { view: 'lobby', gi, ci };
-  V().innerHTML = crumb([{ t: g.name }, { t: c.name }]) + `<h2>${esc(c.name)}</h2><p class="lead">First, the story of the industry. Then pick a company to walk through its 12 exhibits.</p>
-   <div id="lobbyBody">${loading('Opening the ' + c.name + ' gallery…')}</div>
+  V().innerHTML = crumb([{ t: g.name }, { t: c.name }]) + `<h2>${esc(c.name)}</h2><p class="lead">First, the story of the industry. Then pick a company to walk through its 14 exhibits.</p>
+   <div id="lobbyBody">${loading('Opening the ' + c.name + ' gallery… The first visit can take up to a minute while the history is researched. After that it opens right away.')}</div>
    <h3>Pick a company</h3><div class="cos">${c.cos.map(x => `<button class="co" data-co="${esc(x)}" data-cat="-">${esc(x)}</button>`).join('')}</div>
    <div class="ownbox" style="margin-top:12px"><label for="lobOwn">Other</label><div class="ex">Type another ${esc(c.name.toLowerCase())} company, national or regional</div>
    <div class="ownrow"><input id="lobOwn" type="text" maxlength="80" autocomplete="off">${micBtn('lobOwn')}<button class="btn copper" data-own="lobOwn" data-owncat="${esc(c.name)}">Open the story</button></div></div>`;
@@ -827,7 +856,7 @@ async function lobby(gi, ci) {
     if (d.sure) h += `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>`;
     h += `<div class="reportbar"><button class="btn small ghost" data-askctx="The story of the ${esc(c.name)} industry"><i class="ti ti-message-circle-question"></i> Ask a Follow-Up</button><button class="btn small ghost" data-copy="lobbyBody" data-copyt="the ${esc(c.name)} industry"><i class="ti ti-copy"></i> Get Another AI's Take</button></div>`;
     $('lobbyBody').innerHTML = h;
-    if (d.ai_image) $('lobbyMedia').append(aiArea(d.ai_image));
+    if (d.ai_image) $('lobbyMedia').append(aiArea(d.ai_image, 'See the Outside: Realistic AI Image'));
   } catch (e) { if (id === navId) $('lobbyBody').innerHTML = errBox(e.message, `data-cat="${gi}-${ci}"`); }
 }
 
@@ -860,7 +889,7 @@ async function openSection(id, dbl) {
   document.querySelectorAll('#exhibits .exb').forEach(b => b.classList.toggle('on', b.dataset.sec === id));
   const ex = EXH.find(x => x.id === id); const box = $('exhibit'); if (!box) return;
   if (id === 'ask') { renderAsk(box); return; }
-  box.innerHTML = loading(`Bringing out "${ex.n}" for ${state.company}…`);
+  box.innerHTML = loading(`Bringing out "${ex.n}" for ${state.company}… The first visit to an exhibit can take up to a minute while it's researched. After that it opens right away.`);
   say(ex.n + ': ' + state.company);
   try {
     const d = await get(`sec:${state.company}:${id}${dbl ? ':dbl' : ''}`, secPayload(id, dbl));
@@ -871,6 +900,8 @@ async function openSection(id, dbl) {
     if (id === 'timeline') renderTimeline(box, d);
     else if (id === 'photos') renderPhotos(box, d);
     else if (id === 'quiz') renderQuiz(box, d);
+    else if (id === 'remember') renderRemember(box, d);
+    else if (id === 'facts') renderFacts(box, d);
     else renderGeneric(box, d, id, dbl);
   } catch (e) { if (sid === navId) box.innerHTML = errBox(e.message, `data-sec="${id}"`); }
 }
@@ -913,9 +944,10 @@ function renderGeneric(box, d, id, dbl) {
   box.innerHTML = h;
   const media = $('media');
   if (media) {
-    const scene = `${state.company}: ${d.title || ex.n}. ${arr(d.paras).slice(0, 1).join(' ').replace(/<\/?b>/g, '').slice(0, 300)}`;
+    const scene = `The OUTSIDE of a ${state.company} store, building or place (storefront or exterior, with the business itself clearly visible). ${d.title || ex.n}.`;
     if (d.photo) loadPhoto($('mediaPh'), d.photo, scene, {});
-    if (d.ai_image) media.append(aiArea(d.ai_image));
+    if (d.ai_image) media.append(aiArea(d.ai_image, 'See the Outside: Realistic AI Image'));
+    if (id === 'story' && d.ai_inside) media.append(aiArea(d.ai_inside, 'Step Inside: Realistic AI Image'));
   }
   arr(d.people).forEach((p, i) => { if (p.photo && p.role !== 'mascot') loadPhoto($('pp' + i), p.photo, `A photo of ${p.name}, ${p.role} for ${state.company}`, { person: true, ads: false }); });
 }
@@ -992,8 +1024,45 @@ function renderPhotos(box, d) {
     const found = ins.q ? await loadPhoto($('insidePh'), ins.q, `INSIDE ${state.company}: ${ins.caption || ''}`, {}) : [];
     const slot = $('insideAi'); if (!slot) return;
     if (!found.length) slot.innerHTML = `<p class="note">No verified photo of the inside was found in the free archives, so here's an AI recreation instead (labeled, not an actual photo):</p>`;
-    if (ins.ai_image) slot.append(aiArea(ins.ai_image));
+    if (ins.ai_image) slot.append(aiArea(ins.ai_image, 'Step Inside: Realistic AI Image'));
   })();
+}
+
+
+/* ---------- Remember These? (products and features that are gone) ---------- */
+function renderRemember(box, d) {
+  const items = arr(d.items);
+  let h = `<h3 style="margin-top:0">${esc(d.title || 'Remember These?')}</h3>${d.intro ? `<p class="lead">${rich(d.intro)}</p>` : ''}
+   <div class="items readable">${items.map((it, i) => `<div class="item"><div class="tg">${esc(it.years || '')}</div><b>${rich(it.name)}</b><div id="rph${i}"></div><div id="rai${i}"></div><p>${rich(it.what)}</p><p><b style="display:inline;font-size:inherit">Why we loved it:</b> ${rich(it.loved)}</p><p><b style="display:inline;font-size:inherit">Why it's gone:</b> ${rich(it.gone)}</p></div>`).join('')}</div>
+   <div class="plist readable">${arr(d.paras).map(p => `<p>${rich(p)}</p>`).join('')}</div>
+   ${d.sure ? `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>` : ''}${reportBar('remember', false)}`;
+  box.innerHTML = h;
+  items.forEach((it, i) => {
+    if (it.photo) loadPhoto($('rph' + i), it.photo, `${it.name}, a product or feature of ${state.company}${it.years ? ' (' + it.years + ')' : ''}`, {});
+    if (it.ai_image && $('rai' + i)) $('rai' + i).append(aiArea(it.ai_image, 'See It: Realistic AI Image'));
+  });
+}
+
+
+/* ---------- Memorable Facts ---------- */
+const FACT_IC = { community: '🎉 Community', first: '🥇 A first', record: '📊 A record', popculture: '🎬 Pop culture', wow: '🤯 Wow, really?' };
+let FACTS = [];
+function renderFacts(box, d) {
+  FACTS = arr(d.items);
+  box.innerHTML = `<h3 style="margin-top:0">${esc(d.title || 'Memorable Facts')}</h3>${d.intro ? `<p class="lead">${rich(d.intro)}</p>` : ''}
+   <div class="items readable">${FACTS.map((f, i) => `<div class="item"><div class="tg">${esc(FACT_IC[f.type] || '🤯 Wow, really?')}</div><b>${rich(f.title)}</b><p>${rich(f.text)}</p><div id="fm${i}"></div><button class="btn small ghost" style="margin-top:8px" data-fact="${i}">Tell Me More ›</button></div>`).join('')}</div>
+   ${d.sure ? `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>` : ''}${reportBar('facts', false)}`;
+}
+async function factMore(i, btn) {
+  const f = FACTS[i]; const slot = $('fm' + i); if (!f || !slot) return;
+  if (btn) btn.classList.add('hide');
+  slot.innerHTML = `<div class="ai-wait"><span class="hg hg-sm"></span><span>Digging deeper…</span></div>`;
+  try {
+    const d = await get(`fact:${state.company}:${i}`, { mode: 'more', company: state.company, category: state.cat, item: { n: i + 1, year: FACT_IC[f.type] || 'Memorable fact', title: f.title, short: f.text }, level: 0 });
+    if (!slot.isConnected) return;
+    slot.innerHTML = `<div class="plist" style="margin-top:8px">${arr(d.paras).map(p => `<p>${rich(p)}</p>`).join('')}</div><div id="fmph${i}"></div>`;
+    if (d.photo) loadPhoto($('fmph' + i), d.photo, `${state.company}: ${f.title}`, {});
+  } catch (e) { slot.innerHTML = `<div class="err">${esc(e.message)}</div>`; if (btn) btn.classList.remove('hide'); }
 }
 
 /* ---------- Test Your Knowledge ---------- */
@@ -1224,11 +1293,11 @@ function aiEl(tag, props, ...kids) {
   kids.forEach(c => n.append(c));
   return n;
 }
-function aiArea(desc) {
-  desc = String(desc || '');
+function aiArea(desc, label) {
+  desc = String(desc || ''); label = label || 'See a Realistic AI Image';
   const key = desc.slice(0, 300);
   const box = aiEl('div', { class: 'ai-area' });
-  const btn = aiEl('button', { class: 'ai-btn', type: 'button', text: '✨ See a Realistic AI Image' });
+  const btn = aiEl('button', { class: 'ai-btn', type: 'button', text: '✨ ' + label });
   const wait = aiEl('div', { class: 'ai-wait hide' }, aiEl('span', { class: 'hg hg-sm', 'aria-hidden': 'true' }), aiEl('span', { text: 'Making a realistic picture (about 30 seconds)…' }));
   const note = aiEl('div', { class: 'ai-note hide' });
   const pic = aiEl('div', { class: 'ai-pic hide' });
@@ -1258,7 +1327,7 @@ function aiArea(desc) {
   btn.onclick = async () => {
     btn.classList.add('hide'); note.classList.add('hide'); wait.classList.remove('hide');
     try { const d = await callAi({ prompt: desc }); aiMem[key] = d; show(d); }
-    catch (e) { note.textContent = e.message; note.classList.remove('hide'); btn.textContent = '✨ Try the Realistic AI Image again'; btn.classList.remove('hide'); }
+    catch (e) { note.textContent = e.message; note.classList.remove('hide'); btn.textContent = '✨ Try again: ' + label; btn.classList.remove('hide'); }
     wait.classList.add('hide');
   };
   return box;
@@ -1388,10 +1457,11 @@ document.addEventListener('click', e => {
   if (ds.qz) { if (ds.qz === 'next') { QZ.i++; drawQuiz(); } else { QZ.i = 0; QZ.score = 0; drawQuiz(); } return; }
   if (ds.ask) { sendAsk(); return; }
   if (ds.founder) { openFounder(); return; }
+  if (ds.fact !== undefined) { factMore(parseInt(ds.fact, 10), b); return; }
   if (ds.fsend) { const v = ($('fIn').value || '').trim(); if (!v) { toast('Type or speak something to say.'); return; } stopMic(); $('fIn').value = ''; founderTurn(v); return; }
   if (ds.fsugg) { founderTurn(ds.fsugg); return; }
   if (ds.fvoice) { founderVoiceOn = !founderVoiceOn; b.textContent = founderVoiceOn ? '🔊 Voice on' : '🔇 Voice off'; if (!founderVoiceOn) stopRead(); return; }
-  if (ds.fclose) { stopRead(); openSection('story'); return; }
+  if (ds.fclose) { stopRead(); openSection('story'); toTopExhibit(); return; }
   if (ds.battle) { if (ds.battle !== 'go') { const [a, c] = ds.battle.split('|'); $('bA').value = a; $('bB').value = c; } runBattle(); return; }
   if (ds.levelPick) { GS.level = ds.levelPick; guess(); return; }
   if (ds.guess) { if (ds.guess === 'new') newGuess(); else if (ds.guess === 'clue') { GS.game.shown++; drawGuess(); } else if (ds.guess === 'reveal') { GS.game.done = true; GS.game.won = false; GS.played++; drawGuess(); } else checkGuess(); return; }
