@@ -1,0 +1,1447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>
+/* ===== LearnWow add-on: mic stays on until you send + Erase / Clear under each box ===== */
+(function(){
+  /* ---------- 1. MIC STAYS ON ---------- */
+  var Native = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var active = [];
+  var starter = null;
+  var isAndroid = /Android/i.test(navigator.userAgent);
+  function mkRes(t, fin, c){ var r = [{ transcript: t, confidence: c || 0.9 }]; r.isFinal = fin; r.item = function(i){ return this[i]; }; return r; }
+  function spaced(list){ for (var i = 1; i < list.length; i++) { var t = list[i][0].transcript; if (t && !/^\s/.test(t)) list[i] = mkRes(" " + t, list[i].isFinal, list[i][0].confidence); } return list; }
+  function LWRec(){
+    this._et = document.createElement("span");
+    this.lang = ""; this.continuous = false; this.interimResults = false; this.maxAlternatives = 1; this.grammars = null;
+    var ev = ["result","end","error","start","audiostart","audioend","soundstart","soundend","speechstart","speechend","nomatch"];
+    for (var i = 0; i < ev.length; i++) this["on" + ev[i]] = null;
+    this._on = false;
+  }
+  LWRec.prototype.addEventListener = function(t, f, o){ this._et.addEventListener(t, f, o); };
+  LWRec.prototype.removeEventListener = function(t, f, o){ this._et.removeEventListener(t, f, o); };
+  LWRec.prototype.dispatchEvent = function(e){ return this._et.dispatchEvent(e); };
+  LWRec.prototype._emit = function(type, props){
+    var e = new Event(type);
+    if (props) for (var k in props) { try { Object.defineProperty(e, k, { value: props[k] }); } catch(x){} }
+    var h = this["on" + type];
+    if (typeof h === "function") { try { h.call(this, e); } catch(x){ setTimeout(function(){ throw x; }); } }
+    this._et.dispatchEvent(e);
+  };
+  LWRec.prototype.start = function(){
+    if (this._on) throw new Error("Already listening");
+    this._on = true; this._stopping = false; this._muted = false; this._fatal = false;
+    this._done = []; this._cur = []; this._t0 = Date.now();
+    this._starter = (starter && Date.now() - starter.t < 1500) ? starter.el : null;
+    active.push(this);
+    try { this._seg(true); }
+    catch(e){ this._on = false; active.splice(active.indexOf(this), 1); throw e; }
+  };
+  LWRec.prototype._seg = function(first){
+    var self = this, n = new Native();
+    this._n = n;
+    n.lang = this.lang || "en-US";
+    n.continuous = !isAndroid;
+    n.interimResults = !!this.interimResults;
+    n.maxAlternatives = this.maxAlternatives || 1;
+    if (first) {
+      n.onstart = function(){ if (self._n === n) self._emit("start"); };
+      n.onaudiostart = function(){ if (self._n === n) self._emit("audiostart"); };
+    }
+    n.onresult = function(e){
+      if (self._n !== n || self._muted) return;
+      var cur = [];
+      for (var i = 0; i < e.results.length; i++) { var r = e.results[i]; cur.push(mkRes(r[0].transcript, r.isFinal, r[0].confidence)); }
+      self._cur = cur;
+      self._emit("result", { results: spaced(self._done.concat(cur)), resultIndex: self._done.length + (e.resultIndex || 0), emma: null, interpretation: null });
+    };
+    n.onerror = function(e){
+      if (self._n !== n) return;
+      var err = e.error;
+      if (err === "no-speech" || err === "aborted") return;   // quiet pause: just keep listening
+      self._fatal = true;
+      self._emit("error", { error: err, message: e.message || "" });
+    };
+    n.onend = function(){
+      if (self._n !== n) return;
+      for (var i = 0; i < self._cur.length; i++) { var r = self._cur[i]; if (r[0].transcript.trim()) self._done.push(mkRes(r[0].transcript, true, r[0].confidence)); }
+      self._cur = [];
+      if (!self._stopping && !self._fatal && !document.hidden && Date.now() - self._t0 < 300000) {
+        setTimeout(function(){
+          if (self._stopping || !self._on) return self._finish();
+          try { self._seg(false); } catch(x){ self._finish(); }
+        }, 60);
+        return;
+      }
+      self._finish();
+    };
+    n.start();
+  };
+  LWRec.prototype._finish = function(){
+    if (!this._on) return;
+    this._on = false; this._n = null;
+    var i = active.indexOf(this); if (i >= 0) active.splice(i, 1);
+    this._emit("end");
+  };
+  LWRec.prototype.stop = function(){
+    if (!this._on) return;
+    var self = this; this._stopping = true;
+    try { if (this._n) this._n.stop(); else this._finish(); } catch(e){ this._finish(); }
+    setTimeout(function(){ self._finish(); }, 2500);
+  };
+  LWRec.prototype.abort = function(){
+    if (!this._on) return;
+    var self = this; this._stopping = true; this._muted = true;
+    try { if (this._n) this._n.abort(); } catch(e){}
+    setTimeout(function(){ self._finish(); }, 800);
+  };
+  if (Native) { window.SpeechRecognition = LWRec; window.webkitSpeechRecognition = LWRec; }
+
+  function micLike(el, r){
+    if (r._starter && (r._starter === el || r._starter.contains(el) || el.contains(r._starter))) return true;
+    var s = (el.id || "") + " " + (typeof el.className === "string" ? el.className : "") + " " + (el.getAttribute("aria-label") || "") + " " + (el.textContent || "");
+    return /mic|🎤|👂|⏹|■/i.test(s);
+  }
+  // Clicking Ask / Send / Go (or any other button) turns the mic off; the mic button itself still toggles it.
+  document.addEventListener("click", function(e){
+    var b = e.target && e.target.closest && e.target.closest("button, [role=button], a, input[type=submit], input[type=button], .btn");
+    if (!b) return;
+    if (!active.length) { starter = { el: b, t: Date.now() }; return; }
+    active.slice().forEach(function(r){ if (!micLike(b, r)) r.abort(); });
+  }, true);
+  document.addEventListener("keydown", function(e){
+    if (e.key !== "Enter" || !active.length) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || (t.tagName === "TEXTAREA" && !e.shiftKey))) active.slice().forEach(function(r){ r.abort(); });
+  }, true);
+  document.addEventListener("visibilitychange", function(){ if (document.hidden) active.slice().forEach(function(r){ r.stop(); }); });
+
+  /* ---------- 2. ERASE / CLEAR UNDER EACH BOX ---------- */
+  var FIELD = "textarea, input:not([type]), input[type=text], input[type=search], input[type=email], input[type=url], input[type=tel]";
+  var css = ".lw-eb-bar{display:flex!important;gap:8px!important;flex-wrap:wrap!important;margin:6px 0 2px!important;padding:0!important;width:auto!important;background:none!important;border:0!important;box-shadow:none!important}" +
+    ".lw-eb-bar.lw-eb-off{display:none!important}" +
+    ".lw-eb-bar.lw-eb-full{flex:0 0 100%!important;grid-column:1/-1!important;max-width:100%!important}" +
+    ".lw-eb-bar button.lw-eb{all:unset;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;gap:5px!important;min-height:30px!important;padding:4px 13px!important;border-radius:999px!important;border:1px solid rgba(128,128,128,.55)!important;background:rgba(128,128,128,.14)!important;color:inherit!important;font-family:inherit!important;font-size:13px!important;font-weight:600!important;line-height:1.2!important;cursor:pointer!important;opacity:.9!important;-webkit-tap-highlight-color:transparent!important;user-select:none!important;-webkit-user-select:none!important;width:auto!important;height:auto!important;margin:0!important;text-transform:none!important;letter-spacing:normal!important}" +
+    ".lw-eb-bar button.lw-eb:hover{opacity:1!important;background:rgba(128,128,128,.24)!important}" +
+    ".lw-eb-bar button.lw-eb:active{transform:scale(.96)!important}";
+  var bars = [];
+  function saveSel(f){ try { f._lwSel = { s: f.selectionStart, e: f.selectionEnd, v: f.value }; } catch(x){} }
+  function visible(el){ return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
+  function rowBox(el){
+    var cs = getComputedStyle(el);
+    if (/grid/.test(cs.display)) return cs.gridTemplateColumns.trim().split(/\s+/).length > 1;
+    return /flex/.test(cs.display) && !/column/.test(cs.flexDirection);
+  }
+  function fire(f){
+    try { f.dispatchEvent(new Event("input", { bubbles: true })); } catch(x){}
+    try { f.dispatchEvent(new Event("change", { bubbles: true })); } catch(x){}
+  }
+  function pickTarget(bar){
+    var list = bar._targets.filter(function(f){ return f.isConnected; });
+    var best = null;
+    list.forEach(function(f){ if (f._lwTouched && (!best || f._lwTouched > best._lwTouched)) best = f; });
+    if (best) return best;
+    for (var i = list.length - 1; i >= 0; i--) if (list[i].value) return list[i];
+    return list[0];
+  }
+  function eraseWord(f){
+    if (f.readOnly || f.disabled) return;
+    var v = f.value, s, e, sel = f._lwSel;
+    if (sel && sel.v === v && sel.s != null) { s = Math.min(sel.s, v.length); e = Math.min(sel.e, v.length); }
+    else { s = e = v.length; }
+    if (s === e) {
+      var p = s, a = p, b = p;
+      while (a > 0 && !/\s/.test(v[a - 1])) a--;
+      while (b < v.length && !/\s/.test(v[b])) b++;
+      if (a === b) {                       // cursor sits in a space: take the word before it
+        b = p; while (b > 0 && /\s/.test(v[b - 1])) b--;
+        a = b; while (a > 0 && !/\s/.test(v[a - 1])) a--;
+        if (a === b) return;
+      }
+      s = a; e = b;
+    }
+    var left = v.slice(0, s), right = v.slice(e);
+    if (/\s$/.test(left) && /^\s/.test(right)) right = right.replace(/^[ \t]+/, "");
+    else if (!left.trim()) right = right.replace(/^[ \t]+/, "");
+    if (!right.trim()) left = left.replace(/[ \t]+$/, "");
+    f.value = left + right;
+    var pos = left.length;
+    try { if (document.activeElement === f) f.setSelectionRange(pos, pos); } catch(x){}
+    f._lwSel = { s: pos, e: pos, v: f.value };
+    fire(f);
+  }
+  function clearField(f){
+    if (f.readOnly || f.disabled) return;
+    f.value = ""; f._lwSel = { s: 0, e: 0, v: "" };
+    fire(f);
+  }
+  function makeBar(anchor){
+    var bar = document.createElement("div");
+    bar.className = "lw-eb-bar"; bar.setAttribute("data-lw-eb", "1"); bar._targets = [];
+    bar.innerHTML = '<button type="button" class="lw-eb" data-act="erase" aria-label="Erase the word you picked, or the last word">⌫ Erase</button><button type="button" class="lw-eb" data-act="clear" aria-label="Clear the whole box">✕ Clear</button>';
+    bar.addEventListener("mousedown", function(e){ e.preventDefault(); });
+    bar.addEventListener("click", function(e){
+      var b = e.target.closest("button.lw-eb"); if (!b) return;
+      e.preventDefault();
+      var f = pickTarget(bar); if (!f) return;
+      if (b.getAttribute("data-act") === "clear") clearField(f); else eraseWord(f);
+    });
+    anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+    if (anchor.parentElement && rowBox(anchor.parentElement)) bar.classList.add("lw-eb-full");
+    bar._anchor = anchor;
+    bars.push(bar);
+    return bar;
+  }
+  var waiting = [];
+  function sideBySide(node, parent){
+    var r = node.getBoundingClientRect();
+    if (!r.height) return false;
+    for (var i = 0; i < parent.children.length; i++) {
+      var c = parent.children[i];
+      if (c === node || c.hasAttribute("data-lw-eb")) continue;
+      var cr = c.getBoundingClientRect();
+      if (!cr.width || !cr.height) continue;
+      if (Math.min(r.bottom, cr.bottom) - Math.max(r.top, cr.top) > Math.min(r.height, cr.height) * 0.5) return true;
+    }
+    return false;
+  }
+  function attach(f){
+    if (f._lwEb || f.closest("[data-lw-eb]") || f.closest("[data-no-erase]")) return;
+    if (f.type === "hidden" || !f.parentNode) return;
+    var ml = parseInt(f.getAttribute("maxlength"), 10);
+    if (ml && ml <= 4) return;                 // puzzle squares and tiny answer cells stay clean
+    f._lwEb = true;
+    ["select", "keyup", "mouseup", "touchend", "focus", "input"].forEach(function(ev){
+      f.addEventListener(ev, function(){ f._lwTouched = Date.now(); setTimeout(function(){ saveSel(f); }, 0); });
+    });
+    f.addEventListener("blur", function(){ saveSel(f); });
+    waiting.push(f);
+  }
+  function place(f){
+    var anchor = f, up = 0;
+    while (up < 3 && anchor.parentElement && anchor.parentElement !== document.body && rowBox(anchor.parentElement) && sideBySide(anchor, anchor.parentElement)) { anchor = anchor.parentElement; up++; }
+    var bar = null;
+    for (var i = 0; i < bars.length; i++) if (bars[i]._anchor === anchor && bars[i].isConnected) { bar = bars[i]; break; }
+    if (!bar) bar = makeBar(anchor);
+    bar._targets.push(f);
+  }
+  function scan(root){
+    if (!root || !root.querySelectorAll) return;
+    if (root.matches && root.matches(FIELD)) attach(root);
+    var list = root.querySelectorAll(FIELD);
+    for (var i = 0; i < list.length; i++) attach(list[i]);
+  }
+  function sync(){
+    for (var w = waiting.length - 1; w >= 0; w--) {
+      var f = waiting[w];
+      if (!f.isConnected) { waiting.splice(w, 1); continue; }
+      if (visible(f)) { waiting.splice(w, 1); if (f.offsetWidth >= 70) place(f); }
+    }
+    for (var i = bars.length - 1; i >= 0; i--) {
+      var bar = bars[i], live = bar._targets.filter(function(f){ return f.isConnected; });
+      if (!live.length || !bar.isConnected) { if (bar.parentNode) bar.parentNode.removeChild(bar); bars.splice(i, 1); continue; }
+      var show = live.some(function(f){ return visible(f) && !f.readOnly && !f.disabled; });
+      bar.classList.toggle("lw-eb-off", !show);
+    }
+  }
+  function init(){
+    var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
+    scan(document.body); sync();
+    var pending = false;
+    new MutationObserver(function(muts){
+      var hit = false;
+      for (var i = 0; i < muts.length && !hit; i++) for (var j = 0; j < muts[i].addedNodes.length; j++) { var n = muts[i].addedNodes[j]; if (n.nodeType === 1 && !n.hasAttribute("data-lw-eb")) { hit = true; break; } }
+      if (!hit || pending) return;
+      pending = true;
+      requestAnimationFrame(function(){ pending = false; scan(document.body); sync(); });
+    }).observe(document.body, { childList: true, subtree: true });
+    setInterval(sync, 600);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();
+</script>
+<script>
+(function () {
+  if (window.__lwgate) return; window.__lwgate = 1;
+  var JOIN = "https://nusparklearnwow.com/join/", LOGIN = "https://nusparklearnwow.com/membership-login/";
+  var LW = { pass: null, vid: "" };
+  try { LW.vid = localStorage.getItem("lw_vid") || ""; if (!LW.vid) { LW.vid = (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)); localStorage.setItem("lw_vid", LW.vid); } }
+  catch (e) { LW.vid = "s" + Math.random().toString(36).slice(2, 12); }
+  var okHost = /(^|\.)(nusparklearnwow|nusparkpublishing|nusparkmarketing)\.com$/;
+  var ready = new Promise(function (done) {
+    if (window.parent === window) return done();
+    var fin = false, end = function () { if (!fin) { fin = true; done(); } };
+    window.addEventListener("message", function (e) {
+      var d = e.data; if (!d || d.type !== "lw-pass") return;
+      try { if (!okHost.test(new URL(e.origin).hostname)) return; } catch (x) { return; }
+      LW.pass = d.pass || null;
+      if (d.vid && /^[a-z0-9]{6,40}$/i.test(d.vid)) LW.vid = "w" + d.vid;
+      end();
+    });
+    try { window.parent.postMessage({ type: "lw-pass-request" }, "*"); } catch (x) {}
+    setTimeout(end, 1500);
+  });
+
+  var lastAct = 0;
+  ["pointerdown", "keydown", "touchstart"].forEach(function (ev) { window.addEventListener(ev, function (e) { if (e.isTrusted) lastAct = Date.now(); }, true); });
+
+  var shown = false;
+  function show(j) {
+    if (shown) return; shown = true;
+    var reason = j && j.lwgate;
+    var title = reason === "budget" ? "You've reached this month's limit" : reason === "preview" ? "This is a members feature" : "You've used your tries";
+    var text = reason === "budget"
+      ? "Your membership has hit its monthly usage limit. It resets at the start of next month. Questions? Contact us at nusparklearnwow.com/support."
+      : "Join LearnWow to unlock all 50+ experiences. 7-day trial, then $29.99/month. Cancel anytime.";
+    var box = document.createElement("div");
+    box.setAttribute("style", "position:fixed;inset:0;z-index:2147483647;background:rgba(10,25,60,.72);display:flex;align-items:center;justify-content:center;padding:20px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif");
+    var btn = "display:inline-block;margin:6px;padding:14px 28px;border-radius:40px;font-weight:800;font-size:17px;text-decoration:none;";
+    box.innerHTML =
+      '<div style="background:#123166;color:#fff;max-width:440px;width:100%;border-radius:22px;padding:30px 26px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.35)">' +
+      '<div style="font-size:40px;line-height:1;color:#F2B33D">&#10022;</div>' +
+      '<div style="font-size:24px;font-weight:800;margin:10px 0 8px">' + title + '</div>' +
+      '<div style="font-size:16px;line-height:1.5;opacity:.92;margin-bottom:18px">' + text + '</div>' +
+      (reason === "budget" ? "" : '<a target="_top" href="' + JOIN + '" style="' + btn + 'background:#F2B33D;color:#123166">Join Now</a>') +
+      '<a target="_top" href="' + LOGIN + '" style="' + btn + 'background:transparent;color:#fff;border:2px solid rgba(255,255,255,.6)">Member Log In</a>' +
+      '<div><button type="button" style="margin-top:10px;background:none;border:0;color:#cfd8ef;font-size:14px;cursor:pointer;text-decoration:underline">Keep looking around</button></div>' +
+      "</div>";
+    box.querySelector("button").onclick = function () { box.remove(); shown = false; };
+    (document.body || document.documentElement).appendChild(box);
+  }
+
+  // Tries left: a small note for visitors ("3 of 8 tries left"), plus a friendly heads-up on the last one.
+  var nudged = false;
+  function tries(left, total) {
+    if (!(left >= 0)) return;
+    var el = document.getElementById("lwTries");
+    if (!el) {
+      el = document.createElement("div"); el.id = "lwTries";
+      el.setAttribute("style", "position:fixed;left:12px;bottom:12px;z-index:2147483646;background:#123166;color:#fff;border:2px solid #F2B33D;border-radius:999px;padding:7px 12px 7px 14px;font:600 13px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.3);display:flex;gap:8px;align-items:center");
+      (document.body || document.documentElement).appendChild(el);
+    }
+    el.innerHTML = '<span>&#10022; ' + left + (total ? ' of ' + total : '') + ' tr' + (left === 1 ? 'y' : 'ies') + ' left</span><a target="_top" href="' + JOIN + '" style="color:#F2B33D;font-weight:800;text-decoration:none">Join</a><button type="button" aria-label="Hide" style="background:none;border:0;color:#cfd8ef;font-size:15px;cursor:pointer;padding:0 0 0 2px">&times;</button>';
+    el.querySelector("button").onclick = function () { el.remove(); };
+    if (left === 1 && !nudged) {
+      nudged = true;
+      var n = document.createElement("div");
+      n.setAttribute("style", "position:fixed;left:12px;bottom:58px;z-index:2147483646;max-width:300px;background:#fff;color:#123166;border-radius:14px;padding:12px 14px;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 10px 26px rgba(0,0,0,.3);border-top:4px solid #F2B33D");
+      n.innerHTML = '<b>One try left!</b><br>Members get every one of the 50+ experiences, with no limits. Start with a 7-day trial and cancel anytime.<div style="margin-top:8px"><a target="_top" href="' + JOIN + '" style="background:#F2B33D;color:#123166;font-weight:800;padding:7px 14px;border-radius:999px;text-decoration:none">See membership</a> <button type="button" style="background:none;border:0;color:#123166;text-decoration:underline;cursor:pointer;font-size:13px">Got it</button></div>';
+      n.querySelector("button").onclick = function () { n.remove(); };
+      (document.body || document.documentElement).appendChild(n);
+      setTimeout(function () { if (n.parentNode) n.remove(); }, 15000);
+    }
+  }
+
+  var of = window.fetch && window.fetch.bind(window);
+  if (!of) return;
+  window.fetch = function (input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || String(input || "");
+    var u; try { u = new URL(url, location.href); } catch (e) { return of(input, init); }
+    if (u.origin !== location.origin || u.pathname.indexOf("/api/") !== 0) return of(input, init);
+    var act = Date.now() - lastAct < 30000;
+    return ready.then(function () {
+      var o = {}; if (init) for (var k in init) o[k] = init[k];
+      var hd = new Headers(o.headers || (typeof input !== "string" && input && input.headers) || undefined);
+      if (LW.pass) hd.set("x-lw-pass", LW.pass);
+      hd.set("x-lw-vid", LW.vid);
+      if (act) hd.set("x-lw-act", "1");
+      o.headers = hd;
+      return of(input, o);
+    }).then(function (r) {
+      if (r.status === 402) r.clone().json().then(function (j) { if (j && j.lwgate) show(j); }).catch(function () {});
+      try { var tl = r.headers.get("x-lw-left"); if (tl !== null && r.status !== 402) tries(parseInt(tl, 10), parseInt(r.headers.get("x-lw-total") || "0", 10)); } catch (e) {}
+      return r;
+    });
+  };
+})();
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Business History Museum | Learn...Wow!</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<style>
+:root{--teal:#0f4c5c;--teal2:#16697a;--teal3:#e3f0f1;--copper:#b8692e;--copper2:#e0a46c;--ivory:#fbf6ec;--ivory2:#f3ead8;--ink:#22252a;--muted:#5d646d;--line:#e2d6bf;--gone:#a23b2a;--grown:#2f7d4f;--changed:#b07a10;--fs:17px}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);line-height:1.6;font-size:var(--fs);
+ background:radial-gradient(ellipse at top,#1c5f70 0%,#0f4c5c 600px,#0a3540 1400px) top center/100% 1400px no-repeat,#0a3540;}
+.wrap{max-width:1150px;margin:0 auto;padding:20px 14px 40px}
+.panel{background:var(--ivory);border-radius:22px;box-shadow:0 22px 50px rgba(0,0,0,.35);border:1px solid #d9cba9;overflow:hidden}
+button{font:inherit;cursor:pointer}
+.hidden,.hide{display:none!important}
+b{font-weight:700;color:#1c3b44}
+a{color:var(--teal2)}
+
+/* banner */
+.banner{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;padding:14px 14px 0}
+.btile{background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px 6px 4px;text-align:center}
+.btile svg{display:block;width:100%;height:auto;border-radius:8px}
+.btile span{display:block;font-size:11px;font-weight:700;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* header */
+.hdr{padding:16px 22px 8px;text-align:center;position:relative}
+.tag{display:inline-block;font:800 12px Inter;letter-spacing:2px;color:#fff;background:var(--copper);padding:4px 14px;border-radius:20px}
+.hdr h1{font-family:"Playfair Display",Georgia,serif;font-size:46px;line-height:1.08;margin:10px 0 4px;color:var(--teal)}
+.hdr .sub{color:var(--muted);font-size:18px;margin:0;font-style:italic}
+.plaque{display:inline-block;margin-top:10px;border:2px solid var(--copper);border-radius:6px;padding:4px 14px;font-size:13px;color:var(--copper);font-weight:700;letter-spacing:.5px;background:#fffaf1}
+.controls{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;padding:10px 14px 12px;border-bottom:1px solid var(--line)}
+.controls button,.controls select{background:#fff;border:1.5px solid var(--teal);color:var(--teal);border-radius:22px;padding:6px 13px;font-weight:700;font-size:14px}
+.controls button:hover{background:var(--teal3)}
+.controls .on{background:var(--teal);color:#fff}
+.controls .sz{padding:6px 10px}
+.say{min-height:24px;text-align:center;color:var(--teal2);font-weight:600;font-size:14.5px;padding:6px 14px 0}
+
+/* views */
+.view{padding:20px 26px 30px}
+h2{font-family:"Playfair Display",Georgia,serif;color:var(--teal);font-size:32px;line-height:1.15;margin:0 0 6px}
+h3{font-family:"Playfair Display",Georgia,serif;color:var(--teal);font-size:24px;margin:26px 0 10px}
+h4{font-family:"Playfair Display",Georgia,serif;color:var(--copper);font-size:20px;margin:18px 0 6px}
+.lead{color:var(--muted);font-size:1.05em;margin:0 0 14px}
+.crumb{font-size:14px;color:var(--muted);margin-bottom:10px}
+.crumb a{cursor:pointer;color:var(--teal2);font-weight:600;text-decoration:none}
+.crumb a:hover{text-decoration:underline}
+.btn{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:24px;padding:10px 18px;font-weight:800;font-size:15px;background:var(--teal);color:#fff}
+.btn:hover{background:var(--teal2)}
+.btn.copper{background:var(--copper)}.btn.copper:hover{background:#9c5520}
+.btn.ghost{background:#fff;color:var(--teal);border:1.5px solid var(--teal)}.btn.ghost:hover{background:var(--teal3)}
+.btn.small{padding:7px 13px;font-size:14px}
+.btn:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.note{font-size:13.5px;color:var(--muted)}
+.sure{margin-top:14px;font-size:13.5px;color:var(--muted);background:#fff;border-left:4px solid var(--copper2);padding:8px 12px;border-radius:6px}
+.err{color:var(--gone);font-weight:600;margin:10px 0}
+
+/* home */
+.wings{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:6px 0 18px}
+.wing{background:linear-gradient(160deg,var(--teal),var(--teal2));color:#fff;border:0;border-radius:16px;padding:16px 14px;text-align:left;box-shadow:0 6px 16px rgba(15,76,92,.25)}
+.wing i{font-size:30px;color:var(--copper2)}
+.wing b{display:block;color:#fff;font-family:"Playfair Display",Georgia,serif;font-size:21px;margin:4px 0 2px}
+.wing span{font-size:13.5px;opacity:.9}
+.wing:hover{transform:translateY(-2px)}
+.ownbox{background:#fff;border:1.5px dashed var(--copper);border-radius:14px;padding:14px 16px;margin:4px 0 8px}
+.ownbox label{font-weight:800;color:var(--teal);display:block}
+.ownrow{display:flex;gap:8px;margin-top:6px}
+.ownrow input,.field{flex:1;min-width:0;border:1.5px solid #cdbf9f;border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;background:#fff}
+.ownrow input:focus,.field:focus{outline:none;border-color:var(--teal)}
+.ex{font-size:13px;color:var(--muted);margin-top:4px}
+.mic{border:2px solid var(--copper);background:#fff;color:var(--copper);border-radius:10px;width:48px;font-size:20px;flex-shrink:0}
+.mic.on{background:var(--copper);color:#fff;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.6}}
+.wingtitle{display:flex;align-items:center;gap:10px;margin:24px 0 10px}
+.wingtitle h3{margin:0}
+.wingtitle i{font-size:26px;color:var(--copper)}
+.wingtitle .ln{flex:1;height:2px;background:linear-gradient(90deg,var(--copper2),transparent)}
+.cats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.cat{background:#fff;border:1px solid var(--line);border-top:5px solid var(--teal2);border-radius:12px;padding:12px 12px 10px;text-align:left;box-shadow:0 3px 10px rgba(0,0,0,.05)}
+.cat:hover{border-top-color:var(--copper);box-shadow:0 6px 16px rgba(0,0,0,.1)}
+.cat .num{font-size:12px;font-weight:800;color:var(--copper);letter-spacing:1px}
+.cat b{display:block;font-family:"Playfair Display",Georgia,serif;font-size:19px;color:var(--teal);margin:2px 0 4px;line-height:1.2}
+.cat span{font-size:13px;color:var(--muted);display:block;line-height:1.35}
+
+/* lobby */
+.strip{display:flex;gap:0;overflow-x:auto;margin:10px 0 18px;padding:8px 2px 4px}
+.strip .pt{flex:1;min-width:110px;text-align:center;position:relative;padding-top:18px}
+.strip .pt:before{content:"";position:absolute;top:7px;left:0;right:0;height:3px;background:var(--copper2)}
+.strip .pt:after{content:"";position:absolute;top:1px;left:50%;margin-left:-8px;width:16px;height:16px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 0 0 2px var(--copper)}
+.strip .yr{font-weight:800;color:var(--teal);font-size:14px}
+.strip .lb{font-size:12.5px;color:var(--muted);line-height:1.3;padding:0 4px}
+.plist p{margin:0 0 12px}
+.phead{font-family:"Playfair Display",Georgia,serif;color:var(--copper);font-size:20px;margin:16px 0 4px;font-weight:700}
+.verdict{display:flex;gap:12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:14px 0}
+.vbadge{flex:none;font:800 15px Inter;letter-spacing:1px;color:#fff;border-radius:8px;padding:6px 12px;text-transform:uppercase}
+.vbadge.gone{background:var(--gone)}.vbadge.grown{background:var(--grown)}.vbadge.changed{background:var(--changed)}
+.cos{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:8px}
+.co{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:12px;font-weight:800;color:var(--teal);font-family:"Playfair Display",Georgia,serif;font-size:18px;text-align:center}
+.co:hover{border-color:var(--copper);background:#fffaf1}
+.twocol{display:grid;grid-template-columns:1.25fr .75fr;gap:22px;align-items:start}
+
+/* company */
+.cohead{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.exhibits{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:14px 0 6px}
+.exb{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:8px 6px;text-align:center;font-size:13px;font-weight:700;color:var(--teal);line-height:1.25;min-height:64px}
+.exb i{display:block;font-size:22px;color:var(--copper);margin-bottom:2px}
+.exb .n{font-size:11px;color:var(--muted);font-weight:800}
+.exb.on{background:var(--teal);color:#fff;border-color:var(--teal)}.exb.on i,.exb.on .n{color:var(--copper2)}
+.exb:hover:not(.on){border-color:var(--copper)}
+.exhibit{background:#fffdf8;border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-top:10px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0 14px}
+.fact{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.fact .k{font-size:11.5px;font-weight:800;color:var(--copper);letter-spacing:.8px;text-transform:uppercase}
+.fact .v{font-size:14.5px;font-weight:600}
+.media{float:right;width:40%;max-width:380px;margin:0 0 12px 18px}
+.media figure{margin:0 0 8px}
+.media img,.gal img{width:100%;border-radius:10px;display:block;background:#eee;cursor:zoom-in}
+figcaption{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.35}
+.clear{clear:both}
+.tbl{width:100%;border-collapse:collapse;margin:10px 0 14px;background:#fff;border-radius:10px;overflow:hidden;font-size:15px}
+.tbl th{background:var(--teal);color:#fff;text-align:left;padding:8px 10px;font-weight:700}
+.tbl td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl td:first-child{font-weight:700;color:var(--teal)}
+.items{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0}
+.item{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.item .tg{font-size:11.5px;font-weight:800;color:var(--copper);letter-spacing:.6px;text-transform:uppercase}
+.item b{display:block;color:var(--teal);font-size:16px;margin:2px 0}
+.item p{margin:0;font-size:15px}
+.wl{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.wl h4{margin-top:4px}
+.wl .item{border-left:5px solid var(--grown)}.wl .mist .item{border-left-color:var(--gone)}
+.lesson{background:var(--teal3);border-radius:12px;padding:10px 14px;font-weight:600;color:var(--teal);margin-top:12px}
+.people{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.person{display:flex;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px}
+.person .ph{flex:none;width:86px}
+.person .ph img{width:86px;height:86px;object-fit:cover;border-radius:10px;cursor:zoom-in}
+.person b{color:var(--teal)}
+.reportbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+
+/* timeline */
+.nums{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
+.nums button{width:42px;height:42px;border-radius:50%;border:2px solid var(--teal);background:#fff;color:var(--teal);font-weight:800}
+.nums button:hover,.nums button.on{background:var(--teal);color:#fff}
+.tl{position:relative;margin:6px 0 0;padding-left:30px}
+.tl:before{content:"";position:absolute;left:12px;top:6px;bottom:6px;width:3px;background:var(--copper2)}
+.tli{position:relative;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;cursor:pointer}
+.tli:hover{border-color:var(--copper)}
+.tli .dot{position:absolute;left:-30px;top:10px;width:27px;height:27px;border-radius:50%;background:var(--teal);color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 0 0 2px var(--copper)}
+.tli .yr{font-weight:800;color:var(--copper);font-size:14px}
+.tli .ty{font-size:12px;color:var(--muted);font-weight:700;margin-left:6px}
+.tli b{display:block;color:var(--teal);font-size:16.5px}
+.tli p{margin:2px 0 0;font-size:15px}
+.tli .tmm{font-size:13px;font-weight:800;color:var(--teal2);margin-top:4px}
+.pick{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 10px}
+.pick input{width:90px;border:1.5px solid #cdbf9f;border-radius:10px;padding:8px 10px;font:inherit;font-size:16px}
+.morepanel{background:#fff;border:2px solid var(--teal2);border-radius:14px;padding:14px 16px;margin:10px 0}
+
+/* gallery */
+.gal{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin:10px 0}
+.gslot{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px;min-height:120px}
+.gslot .cap{font-size:13.5px;color:var(--muted);margin-top:4px}
+.gslot .none{font-size:13.5px;color:var(--muted);padding:20px 8px;text-align:center}
+.inside{background:#fff;border:2px solid var(--copper);border-radius:14px;padding:12px 14px;margin:14px 0}
+
+/* quiz */
+.qcard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.qopts{display:grid;gap:8px;margin-top:10px}
+.qopts button{text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;font-weight:600}
+.qopts button:hover:not(:disabled){border-color:var(--teal)}
+.qopts .right{background:#e6f4ea;border-color:var(--grown)}.qopts .wrong{background:#fbe9e6;border-color:var(--gone)}
+.qwhy{margin-top:10px;background:var(--teal3);border-radius:10px;padding:8px 12px}
+
+/* chat (Ask Mr. Paul, Meet the Founder) */
+.chat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;max-height:520px;overflow:auto}
+.msg{margin:6px 0;padding:9px 12px;border-radius:12px;max-width:88%}
+.msg.me{background:var(--teal);color:#fff;margin-left:auto}
+.msg.me b{color:#fff}
+.msg.them{background:var(--ivory2)}
+.msg .who{font-size:12px;font-weight:800;color:var(--copper);display:block}
+.msg p{margin:0 0 6px}.msg p:last-child{margin:0}
+.chatin{display:flex;gap:8px;margin-top:8px;align-items:stretch}
+.chatin textarea{flex:1;min-width:0;min-height:56px;border:1.5px solid #cdbf9f;border-radius:10px;padding:9px 11px;font:inherit;font-size:16px;resize:vertical}
+.sugg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sugg button{background:#fff;border:1px solid var(--teal2);color:var(--teal2);border-radius:16px;padding:4px 11px;font-size:13.5px;font-weight:600}
+.sim{background:#fff4e5;border:1px solid #f0c48a;color:#8a4b0f;border-radius:10px;padding:8px 12px;font-size:13.5px;font-weight:600;margin:8px 0}
+.founderbox{background:#fffaf1;border:2px solid var(--copper2);border-radius:16px;padding:14px 16px;margin-top:14px}
+
+/* battle, guess, lost, decade */
+.vs{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin:10px 0}
+.vs .vsb{font-family:"Playfair Display",Georgia,serif;font-size:28px;color:var(--copper);font-weight:800}
+.rounds{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.round{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.round .w{font-size:12px;font-weight:800;color:#fff;background:var(--copper);border-radius:6px;padding:2px 8px;display:inline-block}
+.clues{counter-reset:c;list-style:none;padding:0;margin:10px 0}
+.clues li{counter-increment:c;background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 12px 9px 44px;margin-bottom:8px;position:relative}
+.clues li:before{content:counter(c);position:absolute;left:10px;top:8px;width:24px;height:24px;border-radius:50%;background:var(--copper);color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
+.levels button{border-radius:20px}
+.eras{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.era{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px;text-align:left}
+.era b{display:block;color:var(--teal);font-family:"Playfair Display",Georgia,serif;font-size:17px;line-height:1.2}
+.era span{font-size:12.5px;color:var(--copper);font-weight:800}
+.era:hover{border-color:var(--copper)}
+.lostgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.lostcard{background:#fff;border:1.5px solid var(--line);border-left:5px solid var(--gone);border-radius:12px;padding:10px 12px;text-align:left}
+.lostcard b{display:block;color:var(--teal);font-family:"Playfair Display",Georgia,serif;font-size:18px}
+.lostcard .y{font-size:12.5px;color:var(--gone);font-weight:800}
+.lostcard p{margin:4px 0 0;font-size:14px;color:var(--muted)}
+.prices{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0}
+.price{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}
+.price .p{font-family:"Playfair Display",Georgia,serif;font-size:22px;color:var(--copper);font-weight:800}
+
+/* loading */
+.loading{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:12px 0;color:var(--muted);font-weight:600}
+/* moving hourglass (Learn...Wow! waiting indicator) */
+.hg{display:inline-block;width:34px;height:48px;position:relative;animation:hgflip 2.4s ease-in-out infinite;flex:none}
+.hg:before,.hg:after{content:"";position:absolute;left:0;width:34px;height:22px;border:3px solid #b8692e;box-sizing:border-box}
+.hg:before{top:0;border-radius:4px 4px 50% 50%/4px 4px 100% 100%;background:linear-gradient(#0f4c5c,#0f4c5c) center bottom/100% 0 no-repeat;animation:hgdrain 2.4s linear infinite}
+.hg:after{bottom:0;border-radius:50% 50% 4px 4px/100% 100% 4px 4px;background:linear-gradient(#0f4c5c,#0f4c5c) center bottom/100% 0 no-repeat;animation:hgfill 2.4s linear infinite}
+.hg-sm{transform:scale(.5);margin:-12px -8px;animation-name:hgflipxs}
+@keyframes hgdrain{0%{background-size:100% 70%}80%,100%{background-size:100% 0}}
+@keyframes hgfill{0%{background-size:100% 0}80%,100%{background-size:100% 70%}}
+@keyframes hgflip{0%,80%{transform:rotate(0)}100%{transform:rotate(180deg)}}
+@keyframes hgflipxs{0%,80%{transform:scale(.5) rotate(0)}100%{transform:scale(.5) rotate(180deg)}}
+
+/* realistic AI image */
+.ai-area{padding:4px 0 10px}
+.ai-btn{display:block;width:100%;border:2px solid var(--teal);background:#fff;color:var(--teal);border-radius:999px;padding:9px 12px;font:inherit;font-weight:800;font-size:14px;cursor:pointer;min-height:42px}
+.ai-btn:hover{background:var(--teal3)}
+.ai-wait{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13.5px;font-weight:700;padding:6px 2px}
+.ai-pic img{width:100%;border-radius:10px;display:block;cursor:zoom-in;margin-top:4px}
+.ai-label{font-size:12px;color:#b45309;font-weight:800;margin:6px 0}
+.ai-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ai-dl{border:1px solid #c9d2db;background:#f4f7fa;color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-weight:700;font-size:13px;cursor:pointer}
+.ai-tweak{margin-top:8px}
+.ai-tweak label{display:block;font-size:12.5px;font-weight:800;color:var(--teal);margin-bottom:4px}
+.ai-trow{display:flex;gap:6px}
+.ai-trow input{flex:1;min-width:0;border:1px solid #c9d2db;border-radius:9px;padding:8px 9px;font:inherit;font-size:16px;outline:none}
+.ai-trow button{flex:none;border:0;border-radius:9px;background:var(--teal);color:#fff;font-weight:800;padding:0 12px;cursor:pointer}
+.ai-trow button:disabled{opacity:.5}
+.ai-hint{font-size:11.5px;color:var(--muted);margin-top:4px}
+.ai-note{font-size:12.5px;color:#9a3412;margin-top:6px}
+
+/* lightbox */
+.lwlb{position:absolute;left:0;right:0;top:0;background:rgba(8,20,24,.93);display:none;z-index:99999;padding:0 12px}
+.lwlb-in{position:relative;max-width:1100px;margin:0 auto;padding:52px 0 24px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.lwlb img{width:100%;height:auto;border-radius:10px;background:#fff}
+.lwlb .x{position:absolute;top:4px;right:0;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:30px;cursor:pointer;line-height:1}
+.lwlb .lbl{color:var(--copper2);font-size:13px;font-weight:700}
+.lwlb .dl{border:1px solid var(--copper2);background:transparent;color:var(--copper2);border-radius:999px;padding:9px 18px;font:inherit;font-weight:700;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--teal);color:#fff;padding:10px 18px;border-radius:24px;font-weight:700;font-size:14px;z-index:99998;box-shadow:0 8px 20px rgba(0,0,0,.3)}
+.reading{background:#fff4d6!important;border-radius:6px;box-shadow:0 0 0 4px #fff4d6}
+.foot{text-align:center;font-size:12.5px;color:var(--muted);padding:10px 16px 18px;border-top:1px solid var(--line)}
+
+@media (max-width:860px){.wings,.cats,.cos,.eras{grid-template-columns:repeat(2,1fr)}.exhibits{grid-template-columns:repeat(4,1fr)}.twocol{grid-template-columns:1fr}.lostgrid{grid-template-columns:repeat(2,1fr)}.prices{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:600px){.banner{grid-template-columns:repeat(4,minmax(0,1fr))}.hdr h1{font-size:32px}.view{padding:16px 14px 24px}.exhibits{grid-template-columns:repeat(3,1fr)}.items,.wl,.people,.gal,.rounds{grid-template-columns:1fr}.media{float:none;width:100%;max-width:none;margin:0 0 12px}.lostgrid{grid-template-columns:1fr}.vs{grid-template-columns:1fr}.vs .vsb{text-align:center}h2{font-size:26px}}
+@media print{.controls,.banner,.ai-area,.reportbar,.exhibits,.lwlb{display:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="panel">
+  <div class="banner" id="banner" aria-hidden="true"></div>
+  <div class="hdr">
+   <span class="tag">LEARN...WOW! · BUSINESS HISTORY</span>
+   <h1>The Business History Museum</h1>
+   <p class="sub">Explore the businesses that shaped the way we live.</p>
+   <div class="plaque">32 galleries · 256 companies · Gone or Grown?</div>
+  </div>
+  <div class="controls" id="controls">
+   <button type="button" id="bListen"><i class="ti ti-volume"></i> Listen</button>
+   <button type="button" id="bPause">Pause</button>
+   <button type="button" id="bStop">Stop</button>
+   <button type="button" id="bRestart">Restart</button>
+   <button type="button" id="bClose">Close</button>
+   <button type="button" id="bStart"><i class="ti ti-home"></i> Back to Start</button>
+   <select id="voicePick" aria-label="Museum guide voice"><option value="m4">Guide: Bill</option><option value="f5">Guide: Matilda</option></select>
+   <button type="button" class="sz" data-sz="15" aria-label="Smaller text">A-</button>
+   <button type="button" class="sz" data-sz="17" aria-label="Normal text">A</button>
+   <button type="button" class="sz" data-sz="19" aria-label="Bigger text">A+</button>
+  </div>
+  <div class="say" id="say" aria-live="polite">Welcome! Pick a gallery, choose a company, and see whether it's Gone or Grown.</div>
+  <div class="view" id="view"></div>
+  <div class="foot">Real photos come from free public archives (Library of Congress, Wikimedia Commons) and are shown only when they match the company; credits appear under each one. AI pictures are labeled as AI. Meet the Founder conversations are simulated and based on the historical record.</div>
+ </div>
+</div>
+<div class="lwlb" id="lwlb"><div class="lwlb-in" id="lwlbIn"><button class="x" aria-label="Close" id="lwlbX">&times;</button><img id="lwlbImg" alt=""><div class="lbl hide" id="lwlbLbl">AI recreation, not an actual photo</div><button class="dl hide" id="lwlbDl">&#11015; Download Picture</button></div></div>
+<script>
+/* ===================== The Business History Museum (Learn...Wow!) ===================== */
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rich = s => esc(s).replace(/&lt;(\/?)b&gt;/g, '<$1b>');
+const arr = x => Array.isArray(x) ? x : [];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function say(t) { $('say').textContent = t; }
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 3200); }
+function loading(msg) { return `<div class="loading"><span class="hg" aria-hidden="true"></span><span>${esc(msg)}</span></div>`; }
+
+/* ---------- the collection: 8 wings x 4 galleries x 8 companies ---------- */
+const GROUPS = [
+ { name: 'Shopping', icon: 'ti-shopping-cart', cats: [
+  { name: 'Grocery Stores', cos: ['A&P', 'Kroger', 'Safeway', 'Piggly Wiggly', 'Winn-Dixie', 'Publix', 'Grand Union', "Trader Joe's"] },
+  { name: 'Five-and-Dimes', cos: ['Woolworth', 'Kresge', 'W.T. Grant', 'G.C. Murphy', 'McCrory', 'Ben Franklin', 'J.J. Newberry', 'Dollar General'] },
+  { name: 'Department Stores & Catalogs', cos: ['Sears', 'Montgomery Ward', "Macy's", 'J.C. Penney', "Marshall Field's", 'Gimbels', 'Spiegel', "Bloomingdale's"] },
+  { name: 'Malls & Big Box', cos: ['Kmart', 'Walmart', 'Target', 'Toys "R" Us', 'Circuit City', 'Best Buy', 'Costco', 'Home Depot'] } ] },
+ { name: 'Food & Drink', icon: 'ti-tools-kitchen-2', cats: [
+  { name: 'Fast Food', cos: ["McDonald's", 'Burger King', "Wendy's", 'KFC', 'White Castle', 'Taco Bell', 'Burger Chef', "Arby's"] },
+  { name: 'Diners & Roadside Restaurants', cos: ["Howard Johnson's", "Denny's", "Stuckey's", 'Big Boy', 'Waffle House', 'IHOP', "Friendly's", 'Cracker Barrel'] },
+  { name: 'Soda & Snacks', cos: ['Coca-Cola', 'Pepsi', 'Dr Pepper', 'RC Cola', 'Frito-Lay', 'Nabisco', 'Hostess', 'Planters'] },
+  { name: 'Candy & Cereal', cos: ['Hershey', 'Mars', "Kellogg's", 'General Mills', 'Post', 'Quaker Oats', 'Tootsie Roll', 'Wrigley'] } ] },
+ { name: 'Getting Around', icon: 'ti-car', cats: [
+  { name: 'Railroads', cos: ['Pennsylvania Railroad', 'New York Central', 'Union Pacific', 'Santa Fe Railway', 'B&O Railroad', 'Pullman Company', 'Penn Central', 'Amtrak'] },
+  { name: 'Automobiles', cos: ['Ford', 'General Motors', 'Chrysler', 'Studebaker', 'Packard', 'AMC', 'Oldsmobile', 'Tesla'] },
+  { name: 'Airlines', cos: ['Pan Am', 'TWA', 'Eastern Air Lines', 'Braniff', 'United Airlines', 'American Airlines', 'Delta Air Lines', 'Southwest Airlines'] },
+  { name: 'Gas Stations & Motels', cos: ['Texaco', 'Gulf Oil', 'Esso', 'Phillips 66', 'Holiday Inn', 'Motel 6', 'Best Western', 'Ramada'] } ] },
+ { name: 'Home & Entertainment', icon: 'ti-device-tv-old', cats: [
+  { name: 'Phone Companies', cos: ['Western Union', 'Bell Telephone', 'AT&T', 'The Baby Bells', 'MCI', 'Sprint', 'Verizon', 'T-Mobile'] },
+  { name: 'Radio & TV', cos: ['RCA', 'Zenith', 'Philco', 'Motorola', 'NBC', 'CBS', 'ABC', 'DuMont Television Network'] },
+  { name: 'Movies & Video Rental', cos: ['MGM', 'Paramount', 'Warner Bros.', 'RKO', 'Blockbuster', 'Hollywood Video', 'Redbox', 'Netflix'] },
+  { name: 'Cameras & Film', cos: ['Kodak', 'Polaroid', 'Fujifilm', 'Bell & Howell', 'Fotomat', 'Minolta', 'Canon', 'GoPro'] } ] },
+ { name: 'Everyday Living', icon: 'ti-home', cats: [
+  { name: 'Household Appliances', cos: ['Maytag', 'General Electric', 'Westinghouse', 'Whirlpool', 'Frigidaire', 'Hoover', 'Sunbeam', 'Amana'] },
+  { name: 'Clothing & Footwear', cos: ["Levi's", 'Wrangler', 'Converse', 'Keds', 'Nike', 'Florsheim', 'Gap', 'Hanes'] },
+  { name: 'Drugstores & Pharmacies', cos: ['Rexall', 'Walgreens', 'CVS', 'Rite Aid', 'Eckerd', 'Revco', 'Thrifty Drug Stores', 'Osco Drug'] },
+  { name: 'Household & Personal Products', cos: ['Procter & Gamble', 'Colgate-Palmolive', 'Clorox', 'Johnson & Johnson', 'Gillette', 'Avon', 'Fuller Brush', 'Tupperware'] } ] },
+ { name: 'Fun & Leisure', icon: 'ti-confetti', cats: [
+  { name: 'Toys & Board Games', cos: ['Mattel', 'Hasbro', 'Lionel', 'Parker Brothers', 'Milton Bradley', 'Kenner', 'Fisher-Price', 'FAO Schwarz'] },
+  { name: 'Amusement Parks & Attractions', cos: ['Disneyland', 'Six Flags', 'Coney Island', 'Cedar Point', "Knott's Berry Farm", 'Busch Gardens', 'Kings Island', 'Freedomland U.S.A.'] },
+  { name: 'Records & Music', cos: ['RCA Victor', 'Columbia Records', 'Motown', 'Capitol Records', 'Atlantic Records', 'Tower Records', 'Sam Goody', 'Spotify'] },
+  { name: 'Sporting Goods & Fitness', cos: ['Wilson', 'Spalding', 'Rawlings', 'Louisville Slugger', 'Schwinn', 'Bally Total Fitness', "Gold's Gym", "Dick's Sporting Goods"] } ] },
+ { name: 'Industry & Commerce', icon: 'ti-building-factory-2', cats: [
+  { name: 'Banks & Financial Services', cos: ['J.P. Morgan', 'Bank of America', 'Wells Fargo', 'American Express', 'Diners Club', 'Visa', 'Lehman Brothers', 'Charles Schwab'] },
+  { name: 'Manufacturing & Heavy Industry', cos: ['Standard Oil', 'Carnegie Steel', 'U.S. Steel', 'Bethlehem Steel', 'DuPont', 'Alcoa', 'Caterpillar', 'Boeing'] },
+  { name: 'Shipping & Delivery', cos: ['Pony Express', 'Railway Express Agency', 'U.S. Postal Service', 'UPS', 'FedEx', 'DHL', 'Airborne Express', 'Amazon delivery'] },
+  { name: 'Newspapers, Magazines & Publishing', cos: ['Life magazine', 'Look magazine', 'Time magazine', 'The Saturday Evening Post', "Reader's Digest", 'TV Guide', 'Hearst', 'Encyclopaedia Britannica'] } ] },
+ { name: 'Technology & Innovation', icon: 'ti-cpu', cats: [
+  { name: 'Computers & Office Equipment', cos: ['IBM', 'Xerox', 'Smith Corona', 'Wang Laboratories', 'Commodore', 'Compaq', 'Apple', 'Microsoft'] },
+  { name: 'Consumer Electronics', cos: ['Sony', 'Panasonic', 'Magnavox', 'Sylvania', 'Emerson Radio', 'RadioShack', 'Samsung', 'Bose'] },
+  { name: 'Internet & Digital', cos: ['AOL', 'Netscape', 'Yahoo', 'MySpace', 'eBay', 'Amazon', 'Google', 'Facebook'] },
+  { name: 'Video Games', cos: ['Atari', 'Coleco', 'Midway', 'Nintendo', 'Sega', 'Activision', 'Electronic Arts', 'Sony PlayStation'] } ] }
+];
+const ALLCOS = GROUPS.flatMap(g => g.cats.flatMap(c => c.cos));
+function catOf(name) {
+  const n = String(name || '').toLowerCase().trim();
+  for (const g of GROUPS) for (const c of g.cats) if (c.cos.some(x => x.toLowerCase() === n)) return c.name;
+  return '';
+}
+function catIndex(catName) {
+  for (let gi = 0; gi < GROUPS.length; gi++) for (let ci = 0; ci < GROUPS[gi].cats.length; ci++) if (GROUPS[gi].cats[ci].name === catName) return [gi, ci];
+  return null;
+}
+
+const ERAS = [
+ { n: 'First American Businesses', y: '1763–1789' }, { n: 'Mills, Factories & First Banks', y: '1790–1815' },
+ { n: 'Canals & Railroads', y: '1816–1843' }, { n: 'Gold, Telegraph & Oil', y: '1844–1859' },
+ { n: 'Business in the Civil War', y: '1860–1877' }, { n: 'The Gilded Age Giants', y: '1878–1898' },
+ { n: 'Trusts & Trustbusters', y: '1899–1912' }, { n: 'Assembly Lines & the Roaring Twenties', y: '1913–1929' },
+ { n: 'The Crash & the Depression', y: '1929–1939' }, { n: 'War Production & the Postwar Boom', y: '1940–1972' },
+ { n: 'Oil Shocks, Takeovers & Breakups', y: '1973–1995' }, { n: 'Digital Age to AI', y: '1996–today' }
+];
+
+const EXH = [
+ { id: 'story', n: 'The Company Story', ic: 'ti-book-2' },
+ { id: 'timeline', n: 'Historical Timeline', ic: 'ti-timeline' },
+ { id: 'thennow', n: 'Then & Now', ic: 'ti-arrows-left-right' },
+ { id: 'photos', n: 'Photos & Step Inside', ic: 'ti-photo' },
+ { id: 'ads', n: 'Ads, Slogans & Spokespeople', ic: 'ti-speakerphone' },
+ { id: 'model', n: 'The Business Model', ic: 'ti-coin' },
+ { id: 'competition', n: 'The Competition', ic: 'ti-swords' },
+ { id: 'prices', n: 'Remember the Prices', ic: 'ti-receipt' },
+ { id: 'wins', n: 'Successes & Mistakes', ic: 'ti-scale' },
+ { id: 'wherenow', n: 'Where Are They Now?', ic: 'ti-map-pin-question' },
+ { id: 'quiz', n: 'Test Your Knowledge', ic: 'ti-checklist' },
+ { id: 'ask', n: 'Ask Mr. Paul', ic: 'ti-message-circle-question' }
+];
+const DOUBLE = new Set(['story', 'model', 'competition', 'wins', 'wherenow']);
+const TYPE_IC = { founding: '🏁', expansion: '📍', product: '🛍️', ads: '📺', people: '🎤', change: '🔀' };
+const TYPE_NAME = { founding: 'Founding & history', expansion: 'Expansion', product: 'Products', ads: 'Ads & slogans', people: 'Spokespeople & mascots', change: 'Changes' };
+
+/* ---------- banner ---------- */
+const BANNER = [
+ { t: 'General Store', s: '<rect width="160" height="100" fill="#f3ead8"/><rect x="28" y="30" width="104" height="62" fill="#b8692e"/><polygon points="22,32 80,8 138,32" fill="#0f4c5c"/><rect x="40" y="40" width="80" height="12" fill="#fbf6ec"/><text x="80" y="49.5" font-size="8" font-family="Georgia" font-weight="700" fill="#0f4c5c" text-anchor="middle">GENERAL STORE</text><rect x="70" y="60" width="20" height="32" fill="#5a3a23"/><rect x="40" y="60" width="22" height="18" fill="#cfe3e6"/><rect x="98" y="60" width="22" height="18" fill="#cfe3e6"/><rect x="0" y="92" width="160" height="8" fill="#9c8a6a"/>' },
+ { t: 'Five-and-Dime', s: '<rect width="160" height="100" fill="#f3ead8"/><rect x="18" y="22" width="124" height="70" fill="#fff"/><rect x="18" y="14" width="124" height="18" fill="#a23b2a"/><text x="80" y="27" font-size="11" font-family="Georgia" font-weight="700" fill="#e0c56c" text-anchor="middle">5¢ · 10¢</text><rect x="26" y="40" width="50" height="40" fill="#cfe3e6"/><rect x="84" y="40" width="50" height="40" fill="#cfe3e6"/><g fill="#b8692e"><circle cx="40" cy="70" r="5"/><circle cx="56" cy="72" r="4"/><rect x="96" y="62" width="10" height="14"/><rect x="112" y="66" width="12" height="10"/></g><rect x="0" y="92" width="160" height="8" fill="#9c8a6a"/>' },
+ { t: 'Department Store', s: '<rect width="160" height="100" fill="#f3ead8"/><rect x="24" y="12" width="112" height="80" fill="#e3d3b4"/><g fill="#0f4c5c"><rect x="32" y="20" width="14" height="14"/><rect x="52" y="20" width="14" height="14"/><rect x="72" y="20" width="14" height="14"/><rect x="92" y="20" width="14" height="14"/><rect x="112" y="20" width="14" height="14"/><rect x="32" y="42" width="14" height="14"/><rect x="52" y="42" width="14" height="14"/><rect x="72" y="42" width="14" height="14"/><rect x="92" y="42" width="14" height="14"/><rect x="112" y="42" width="14" height="14"/></g><rect x="24" y="62" width="112" height="6" fill="#b8692e"/><rect x="66" y="72" width="28" height="20" fill="#5a3a23"/><circle cx="80" cy="8" r="5" fill="#b8692e"/>' },
+ { t: 'Diner', s: '<rect width="160" height="100" fill="#f3ead8"/><rect x="14" y="36" width="132" height="44" rx="20" fill="#c7d3d6"/><rect x="14" y="50" width="132" height="6" fill="#a23b2a"/><g fill="#fff7e0"><rect x="26" y="40" width="18" height="10"/><rect x="50" y="40" width="18" height="10"/><rect x="92" y="40" width="18" height="10"/><rect x="116" y="40" width="18" height="10"/></g><rect x="72" y="36" width="16" height="44" fill="#5a3a23"/><rect x="56" y="16" width="48" height="14" rx="3" fill="#0f4c5c"/><text x="80" y="26" font-size="9" font-family="Arial" font-weight="700" fill="#e0a46c" text-anchor="middle">DINER</text><rect x="0" y="86" width="160" height="14" fill="#6b6b6b"/>' },
+ { t: 'Gas Station', s: '<rect width="160" height="100" fill="#f3ead8"/><rect x="20" y="20" width="120" height="10" fill="#0f4c5c"/><rect x="28" y="30" width="6" height="56" fill="#0f4c5c"/><rect x="126" y="30" width="6" height="56" fill="#0f4c5c"/><g><rect x="56" y="48" width="18" height="38" rx="4" fill="#a23b2a"/><circle cx="65" cy="44" r="7" fill="#fff" stroke="#a23b2a" stroke-width="2"/><rect x="86" y="48" width="18" height="38" rx="4" fill="#b8692e"/><circle cx="95" cy="44" r="7" fill="#fff" stroke="#b8692e" stroke-width="2"/></g><rect x="0" y="86" width="160" height="14" fill="#6b6b6b"/>' },
+ { t: 'Railroad', s: '<rect width="160" height="100" fill="#cfe3e6"/><rect x="0" y="80" width="160" height="20" fill="#9c8a6a"/><g stroke="#5a3a23" stroke-width="3"><line x1="0" y1="84" x2="160" y2="84"/></g><rect x="24" y="44" width="70" height="30" rx="4" fill="#22252a"/><rect x="80" y="30" width="22" height="44" fill="#22252a"/><rect x="34" y="30" width="12" height="16" fill="#22252a"/><rect x="100" y="52" width="40" height="22" fill="#a23b2a"/><g fill="#5d646d"><circle cx="40" cy="78" r="7"/><circle cx="62" cy="78" r="7"/><circle cx="86" cy="78" r="7"/><circle cx="112" cy="78" r="5"/><circle cx="130" cy="78" r="5"/></g><circle cx="44" cy="20" r="8" fill="#fff" opacity=".8"/><circle cx="56" cy="12" r="6" fill="#fff" opacity=".6"/>' },
+ { t: 'TV & Radio', s: '<rect width="160" height="100" fill="#f3ead8"/><rect x="36" y="20" width="88" height="66" rx="8" fill="#7a5032"/><rect x="44" y="28" width="58" height="46" rx="8" fill="#9fb8bd"/><circle cx="112" cy="38" r="5" fill="#e0a46c"/><circle cx="112" cy="56" r="5" fill="#e0a46c"/><line x1="70" y1="20" x2="56" y2="6" stroke="#22252a" stroke-width="2"/><line x1="80" y1="20" x2="96" y2="6" stroke="#22252a" stroke-width="2"/><rect x="48" y="86" width="8" height="8" fill="#5a3a23"/><rect x="104" y="86" width="8" height="8" fill="#5a3a23"/>' },
+ { t: 'Computers', s: '<rect width="160" height="100" fill="#f3ead8"/><rect x="40" y="14" width="80" height="56" rx="6" fill="#d8d0bd"/><rect x="48" y="22" width="64" height="40" fill="#0f4c5c"/><g fill="#7ee08a"><rect x="54" y="28" width="30" height="3"/><rect x="54" y="35" width="44" height="3"/><rect x="54" y="42" width="22" height="3"/><rect x="54" y="49" width="6" height="3"/></g><rect x="30" y="74" width="100" height="16" rx="3" fill="#c9bfa8"/><g fill="#9c917a"><rect x="36" y="78" width="88" height="3"/><rect x="36" y="84" width="88" height="3"/></g>' }
+];
+$('banner').innerHTML = BANNER.map(b => `<div class="btile"><svg viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg">${b.s}</svg><span>${esc(b.t)}</span></div>`).join('');
+
+/* ---------- server calls ---------- */
+const MEM = {};
+async function api(payload) {
+  const r = await fetch('/api/museum', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  let d = {}; try { d = await r.json(); } catch (e) {}
+  if (r.status === 402) throw new Error('Join LearnWow to keep exploring the museum.');
+  if (!r.ok) throw new Error(d.error || 'Something went wrong. Please try again.');
+  return d;
+}
+async function get(key, payload) {
+  if (MEM[key]) return MEM[key];
+  const d = await api(payload);
+  if (!d.unknown) MEM[key] = d;
+  return d;
+}
+
+/* ---------- navigation ---------- */
+let navId = 0, state = { view: 'home' };
+const V = () => $('view');
+function nav() { navId++; stopRead(); return navId; }
+function toTop() {
+  const v = V(); const y = v.getBoundingClientRect().top + window.scrollY - 10;
+  if (window.scrollY > y) window.scrollTo({ top: y, behavior: 'smooth' });
+  if (window.parent !== window) try { window.parent.postMessage({ lwToolScroll: 1 }, '*'); } catch (e) {}
+}
+function crumb(parts) {
+  return `<div class="crumb"><a data-go="home">Museum entrance</a>${parts.map(p => ' › ' + (p.go ? `<a data-go="${esc(p.go)}">${esc(p.t)}</a>` : esc(p.t))).join('')}</div>`;
+}
+function verdictHtml(v) {
+  if (!v || !v.word) return '';
+  const w = String(v.word).toLowerCase(); const cls = w.startsWith('gone') ? 'gone' : w.startsWith('grown') ? 'grown' : 'changed';
+  return `<div class="verdict"><span class="vbadge ${cls}">${esc(v.word)}</span><span>${rich(v.text || '')}</span></div>`;
+}
+function errBox(msg, retryAttr) {
+  return `<div class="err">${esc(msg)}</div>${retryAttr ? `<button class="btn small" ${retryAttr}><i class="ti ti-refresh"></i> Try again</button>` : ''}`;
+}
+function micBtn(inputId) { return `<button type="button" class="mic" id="mic_${inputId}" data-mic="${inputId}" title="Speak" aria-label="Speak">🎤</button>`; }
+
+/* ---------- 1. Museum entrance ---------- */
+const WINGS = [
+ { id: 'battle', ic: 'ti-swords', t: 'Business Battle', s: 'Two rivals, head to head. Who won, and why?' },
+ { id: 'guess', ic: 'ti-zoom-question', t: 'Guess the Business', s: 'Five clues. How fast can you name it?' },
+ { id: 'lost', ic: 'ti-archive', t: 'Brands We Lost', s: 'The stores and names we still miss.' },
+ { id: 'decade', ic: 'ti-calendar-time', t: 'Choose a Decade', s: 'American business era by era, 1763 to today.' }
+];
+function home() {
+  nav(); state = { view: 'home' };
+  let n = 0;
+  let h = `<h2>Welcome to the Museum</h2>
+  <p class="lead">32 galleries of American business history. Each gallery opens with the story of its industry, then you pick a company and walk through 12 exhibits, ending with the big question: <b>Gone or Grown?</b></p>
+  <div class="wings">${WINGS.map(w => `<button class="wing" data-wing="${w.id}"><i class="ti ${w.ic}"></i><b>${w.t}</b><span>${w.s}</span></button>`).join('')}</div>
+  <div class="ownbox"><label for="own">Choose Your Own Business</label>
+   <div class="ex">Type any company: a chain you grew up with, a brand you miss, or a giant you're curious about (for example: Howard Johnson's, Circuit City, Sears)</div>
+   <div class="ownrow"><input id="own" type="text" maxlength="80" autocomplete="off" list="allcos">${micBtn('own')}<button class="btn copper" data-own="own"><i class="ti ti-door-enter"></i> Open the story</button></div></div>`;
+  GROUPS.forEach((g, gi) => {
+    h += `<div class="wingtitle"><i class="ti ${g.icon}"></i><h3>${esc(g.name)}</h3><div class="ln"></div></div><div class="cats">${g.cats.map((c, ci) => { n++; return `<button class="cat" data-cat="${gi}-${ci}"><span class="num">GALLERY ${n}</span><b>${esc(c.name)}</b><span>${c.cos.slice(0, 4).map(esc).join(' · ')} …</span></button>`; }).join('')}</div>`;
+  });
+  V().innerHTML = h;
+  say('Welcome! Pick a gallery, choose a company, and see whether it\'s Gone or Grown.');
+}
+
+/* ---------- 2. Gallery lobby: The Story of the Industry ---------- */
+async function lobby(gi, ci) {
+  const id = nav(); const g = GROUPS[gi], c = g.cats[ci];
+  state = { view: 'lobby', gi, ci };
+  V().innerHTML = crumb([{ t: g.name }, { t: c.name }]) + `<h2>${esc(c.name)}</h2><p class="lead">First, the story of the industry. Then pick a company to walk through its 12 exhibits.</p>
+   <div id="lobbyBody">${loading('Opening the ' + c.name + ' gallery…')}</div>
+   <h3>Pick a company</h3><div class="cos">${c.cos.map(x => `<button class="co" data-co="${esc(x)}" data-cat="-">${esc(x)}</button>`).join('')}</div>
+   <div class="ownbox" style="margin-top:12px"><label for="lobOwn">Other</label><div class="ex">Type another ${esc(c.name.toLowerCase())} company, national or regional</div>
+   <div class="ownrow"><input id="lobOwn" type="text" maxlength="80" autocomplete="off">${micBtn('lobOwn')}<button class="btn copper" data-own="lobOwn" data-owncat="${esc(c.name)}">Open the story</button></div></div>`;
+  toTop(); say('The ' + c.name + ' gallery. Tap Listen to hear the story of the industry.');
+  try {
+    const d = await get('lobby:' + c.name, { mode: 'lobby', category: c.name, group: g.name, names: c.cos.join(', ') });
+    if (id !== navId) return;
+    let h = `<h3 style="margin-top:0">${esc(d.title || 'The Story of the Industry')}</h3>`;
+    if (arr(d.timeline).length) h += `<div class="strip">${arr(d.timeline).map(t => `<div class="pt"><div class="yr">${esc(t.year)}</div><div class="lb">${esc(t.label)}</div></div>`).join('')}</div>`;
+    h += `<div class="twocol"><div class="plist readable">${arr(d.paras).map(p => `<div class="phead">${esc(p.head || '')}</div><p>${rich(p.text || p)}</p>`).join('')}</div><div><div id="lobbyMedia"></div>${verdictHtml(d.verdict)}</div></div>`;
+    if (d.sure) h += `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>`;
+    h += `<div class="reportbar"><button class="btn small ghost" data-askctx="The story of the ${esc(c.name)} industry"><i class="ti ti-message-circle-question"></i> Ask a Follow-Up</button><button class="btn small ghost" data-copy="lobbyBody" data-copyt="the ${esc(c.name)} industry"><i class="ti ti-copy"></i> Get Another AI's Take</button></div>`;
+    $('lobbyBody').innerHTML = h;
+    if (d.ai_image) $('lobbyMedia').append(aiArea(d.ai_image));
+  } catch (e) { if (id === navId) $('lobbyBody').innerHTML = errBox(e.message, `data-cat="${gi}-${ci}"`); }
+}
+
+/* ---------- 3. A company and its 12 exhibits ---------- */
+const STORY = {};   // per company: founder, verdict
+function company(name, catName, sec) {
+  name = String(name || '').trim(); if (!name) return;
+  nav();
+  const cat = catName || catOf(name);
+  state = { view: 'company', company: name, cat, sec: sec || 'story' };
+  const ix = cat ? catIndex(cat) : null;
+  const parts = ix ? [{ t: GROUPS[ix[0]].name }, { t: cat, go: 'cat:' + ix.join('-') }, { t: name }] : [{ t: name }];
+  V().innerHTML = crumb(parts) + `<div class="cohead"><h2>${esc(name)}</h2><div id="vslot"></div></div>
+   <div class="exhibits" id="exhibits">${EXH.map((x, i) => `<button class="exb" data-sec="${x.id}"><i class="ti ${x.ic}"></i><span class="n">${i + 1}</span> ${esc(x.n)}</button>`).join('')}</div>
+   <div class="exhibit" id="exhibit"></div>`;
+  if (STORY[name] && STORY[name].verdict) setVerdict(name);
+  toTop();
+  openSection(state.sec);
+}
+function setVerdict(name) {
+  const v = STORY[name] && STORY[name].verdict; const slot = $('vslot'); if (!v || !slot) return;
+  const w = String(v.word || '').toLowerCase(); const cls = w.startsWith('gone') ? 'gone' : w.startsWith('grown') ? 'grown' : 'changed';
+  slot.innerHTML = `<span class="vbadge ${cls}" title="Gone or Grown?">${esc(v.word)}</span>`;
+}
+function secPayload(id, dbl) { return { mode: 'section', company: state.company, category: state.cat, section: id, double: !!dbl }; }
+
+async function openSection(id, dbl) {
+  const sid = ++navId; stopRead();
+  state.sec = id; state.dbl = !!dbl;
+  document.querySelectorAll('#exhibits .exb').forEach(b => b.classList.toggle('on', b.dataset.sec === id));
+  const ex = EXH.find(x => x.id === id); const box = $('exhibit'); if (!box) return;
+  if (id === 'ask') { renderAsk(box); return; }
+  box.innerHTML = loading(`Bringing out "${ex.n}" for ${state.company}…`);
+  say(ex.n + ': ' + state.company);
+  try {
+    const d = await get(`sec:${state.company}:${id}${dbl ? ':dbl' : ''}`, secPayload(id, dbl));
+    if (sid !== navId) return;
+    if (d.unknown) { box.innerHTML = `<div class="err">${esc(d.message || "The museum can't find a reliable history for this one.")}</div><button class="btn small" data-go="home">Back to the entrance</button>`; return; }
+    if (id === 'story') { STORY[state.company] = Object.assign(STORY[state.company] || {}, { founder: d.founder, verdict: d.verdict }); setVerdict(state.company); }
+    if (id === 'wherenow' && d.verdict) { STORY[state.company] = Object.assign(STORY[state.company] || {}, { verdict: d.verdict }); setVerdict(state.company); }
+    if (id === 'timeline') renderTimeline(box, d);
+    else if (id === 'photos') renderPhotos(box, d);
+    else if (id === 'quiz') renderQuiz(box, d);
+    else renderGeneric(box, d, id, dbl);
+  } catch (e) { if (sid === navId) box.innerHTML = errBox(e.message, `data-sec="${id}"`); }
+}
+
+function reportBar(id, dbl) {
+  const i = EXH.findIndex(x => x.id === id); const next = EXH[i + 1];
+  let h = '<div class="reportbar">';
+  if (DOUBLE.has(id)) h += dbl ? `<button class="btn small ghost" data-sec="${id}"><i class="ti ti-file-text"></i> Back to the Standard Report</button>` : `<button class="btn small copper" data-dbl="${id}"><i class="ti ti-files"></i> Double Report</button>`;
+  h += `<button class="btn small ghost" data-askctx="${esc(EXH[i].n)}"><i class="ti ti-message-circle-question"></i> Ask a Follow-Up</button>`;
+  h += `<button class="btn small ghost" data-copy="exhibit" data-copyt="${esc(state.company)}: ${esc(EXH[i].n)}"><i class="ti ti-copy"></i> Get Another AI's Take</button>`;
+  if (next) h += `<button class="btn small" data-sec="${next.id}">Next: ${esc(next.n)} <i class="ti ti-arrow-right"></i></button>`;
+  return h + '</div>';
+}
+
+function renderGeneric(box, d, id, dbl) {
+  const ex = EXH.find(x => x.id === id);
+  let h = `<h3 style="margin-top:0">${esc(d.title || ex.n)}${dbl ? ' <span class="note">(Double Report)</span>' : ''}</h3>`;
+  if (d.intro) h += `<p class="lead">${rich(d.intro)}</p>`;
+  if (d.verdict && d.verdict.word) h += verdictHtml(d.verdict);
+  if (arr(d.facts).length) h += `<div class="facts">${arr(d.facts).filter(f => f && f.v).map(f => `<div class="fact"><div class="k">${esc(f.k)}</div><div class="v">${rich(f.v)}</div></div>`).join('')}</div>`;
+  if (d.photo || d.ai_image) h += `<div class="media" id="media"><div class="ph" id="mediaPh"></div></div>`;
+  h += `<div class="readable">`;
+  if (arr(d.paras).length) h += `<div class="plist">${arr(d.paras).map(p => `<p>${rich(typeof p === 'string' ? p : p.text)}</p>`).join('')}</div>`;
+  if (d.table && arr(d.table.rows).length) {
+    const cols = arr(d.table.cols);
+    h += `<table class="tbl">${cols.length ? `<tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>` : ''}${arr(d.table.rows).map(r => `<tr>${arr(r).map(c => `<td>${rich(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+  }
+  if (d.list && arr(d.list.items).length) h += `<h4>${esc(d.list.label || '')}</h4><div class="items">${arr(d.list.items).map(it => `<div class="item">${it.tag ? `<div class="tg">${esc(it.tag)}</div>` : ''}<b>${rich(it.title)}</b><p>${rich(it.text)}</p></div>`).join('')}</div>`;
+  if (arr(d.wins).length || arr(d.mistakes).length) h += `<div class="wl"><div><h4>✅ What worked</h4>${arr(d.wins).map(w => `<div class="item"><b>${rich(w.title)}</b><p>${rich(w.text)}</p></div>`).join('')}</div><div class="mist"><h4>⚠️ What didn't</h4>${arr(d.mistakes).map(w => `<div class="item"><b>${rich(w.title)}</b><p>${rich(w.text)}</p></div>`).join('')}</div></div>`;
+  if (arr(d.people).length) h += `<h4>🎤 The faces of the brand</h4><div class="people">${arr(d.people).map((p, i) => `<div class="person"><div class="ph" id="pp${i}"></div><div><b>${esc(p.name)}</b> <span class="note">${esc(p.role || '')}${p.years ? ', ' + esc(p.years) : ''}</span><div>${rich(p.about)}</div></div></div>`).join('')}</div><p class="note">Photos of real people appear only when a verified archive photo is found. Mascots are described in words.</p>`;
+  if (d.lesson) h += `<div class="lesson">💡 ${rich(d.lesson)}</div>`;
+  if (d.note) h += `<p class="note">${esc(d.note)}</p>`;
+  h += `</div><div class="clear"></div>`;
+  if (d.sure) h += `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>`;
+  if (id === 'story') {
+    const f = d.founder && d.founder.name && !/^none$/i.test(d.founder.name) ? d.founder : null;
+    if (f) h += `<div class="founderbox" id="founderBox"><h4 style="margin-top:0">🎩 Meet the Founder</h4><p>Have a simulated conversation with <b>${esc(f.name)}</b>, grounded in the historical record.</p><button class="btn copper" data-founder="1"><i class="ti ti-user-circle"></i> Meet ${esc(f.name)}</button></div>`;
+  }
+  h += reportBar(id, dbl);
+  box.innerHTML = h;
+  const media = $('media');
+  if (media) {
+    const scene = `${state.company}: ${d.title || ex.n}. ${arr(d.paras).slice(0, 1).join(' ').replace(/<\/?b>/g, '').slice(0, 300)}`;
+    if (d.photo) loadPhoto($('mediaPh'), d.photo, scene, {});
+    if (d.ai_image) media.append(aiArea(d.ai_image));
+  }
+  arr(d.people).forEach((p, i) => { if (p.photo && p.role !== 'mascot') loadPhoto($('pp' + i), p.photo, `A photo of ${p.name}, ${p.role} for ${state.company}`, { person: true, ads: false }); });
+}
+
+/* ---------- verified archive photos ---------- */
+async function loadPhoto(el, q, scene, opt) {
+  opt = opt || {};
+  if (!el || !q) return [];
+  if (opt.wait !== false && !opt.person) el.innerHTML = `<div class="ai-wait"><span class="hg hg-sm" aria-hidden="true"></span><span>Checking the archives for a verified photo…</span></div>`;
+  try {
+    const u = '/api/images?q=' + encodeURIComponent(q) + '&scene=' + encodeURIComponent(String(scene || '').slice(0, 480)) + '&subject=' + encodeURIComponent(state.company || '') + (opt.ads ? '&ads=1' : '');
+    const r = await fetch(u); const j = await r.json().catch(() => ({}));
+    const imgs = arr(j.images).slice(0, opt.many || 1);
+    if (!el.isConnected) return imgs;
+    if (!imgs.length) { el.innerHTML = opt.none ? `<div class="none">${esc(opt.none)}</div>` : ''; return []; }
+    el.innerHTML = imgs.map(im => `<figure><img src="${esc(im.src)}" alt="${esc(im.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()">${opt.person ? '' : `<figcaption>Verified archive photo: ${esc(im.title)} · ${esc(im.credit)}${im.license ? ' · ' + esc(im.license) : ''}${im.link ? ` · <a href="${esc(im.link)}" target="_blank" rel="noopener">${esc(im.source || 'source')}</a>` : ''}</figcaption>`}</figure>`).join('');
+    if (opt.person && imgs[0]) el.querySelector('img').title = `${imgs[0].title} · ${imgs[0].credit} · ${imgs[0].license || ''} · ${imgs[0].source || ''}`;
+    return imgs;
+  } catch (e) { if (el.isConnected) el.innerHTML = opt.none ? `<div class="none">${esc(opt.none)}</div>` : ''; return []; }
+}
+
+/* ---------- Historical Timeline + Tell Me More ---------- */
+let TL = null;
+function renderTimeline(box, d) {
+  TL = arr(d.items);
+  let h = `<h3 style="margin-top:0">${esc(d.title || 'Historical Timeline')}</h3>
+   <p class="lead">${TL.length} milestones. Tap a number or a milestone for <b>Tell Me More</b>.</p>
+   <div class="nums" id="nums">${TL.map((t, i) => `<button data-tl="${i}" title="${esc(t.year)}: ${esc(t.title)}">${i + 1}</button>`).join('')}</div>
+   <div class="pick"><label for="pickN"><b>Pick a number from the timeline (1–${TL.length}):</b></label><input id="pickN" type="text" inputmode="numeric" maxlength="2" autocomplete="off"><button class="btn small" data-pick="1">Tell Me More</button></div>
+   <div id="morePanel"></div>
+   <div class="tl readable">${TL.map((t, i) => `<div class="tli" data-tl="${i}"><div class="dot">${i + 1}</div><span class="yr">${esc(t.year)}</span><span class="ty">${TYPE_IC[t.type] || '•'} ${esc(TYPE_NAME[t.type] || '')}</span><b>${rich(t.title)}</b><p>${rich(t.short)}</p><div class="tmm">Tell Me More ›</div></div>`).join('')}</div>`;
+  if (d.sure) h += `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>`;
+  h += reportBar('timeline', false);
+  box.innerHTML = h;
+}
+async function tellMore(i, level) {
+  const it = TL && TL[i]; if (!it) return;
+  stopRead();
+  document.querySelectorAll('#nums button').forEach((b, k) => b.classList.toggle('on', k === i));
+  const panel = $('morePanel'); if (!panel) return;
+  const sid = navId;
+  panel.innerHTML = `<div class="morepanel">${loading(`Milestone #${i + 1}: ${it.title}…`)}</div>`;
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  try {
+    const item = { n: i + 1, year: it.year, title: it.title, short: it.short };
+    const d = await get(`more:${state.company}:${i}:${level}`, { mode: 'more', company: state.company, category: state.cat, item, level });
+    if (sid !== navId || !panel.isConnected) return;
+    let h = `<div class="morepanel" id="moreBox"><div class="tg note">#${i + 1} · ${esc(it.year)} · ${TYPE_IC[it.type] || ''} ${esc(TYPE_NAME[it.type] || '')}${level ? ' · deeper, level ' + (level + 1) : ''}</div><h4 style="margin-top:4px">${esc(d.title || it.title)}</h4>
+     ${(d.photo || d.ai_image) ? '<div class="media" id="moreMedia"><div id="morePh"></div></div>' : ''}
+     <div class="plist readable">${arr(d.paras).map(p => `<p>${rich(p)}</p>`).join('')}</div><div class="clear"></div>
+     ${d.sure ? `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>` : ''}
+     <div class="row" style="margin-top:10px">${level < 3 ? `<button class="btn small copper" data-more="${i}" data-level="${level + 1}"><i class="ti ti-plus"></i> Tell Me More</button>` : ''}
+     ${i + 1 < TL.length ? `<button class="btn small" data-more="${i + 1}" data-level="0">Next milestone #${i + 2} <i class="ti ti-arrow-right"></i></button>` : ''}
+     <button class="btn small ghost" data-copy="moreBox" data-copyt="${esc(state.company)}, milestone ${esc(it.year)}"><i class="ti ti-copy"></i> Get Another AI's Take</button>
+     <button class="btn small ghost" data-tlback="1"><i class="ti ti-arrow-back-up"></i> Back to Timeline</button></div></div>`;
+    panel.innerHTML = h;
+    if (d.photo) loadPhoto($('morePh'), d.photo, `${state.company}, ${it.year}: ${it.title}. ${it.short}`, {});
+    if (d.ai_image && $('moreMedia')) $('moreMedia').append(aiArea(d.ai_image));
+  } catch (e) { if (panel.isConnected) panel.innerHTML = `<div class="morepanel">${errBox(e.message, `data-more="${i}" data-level="${level}"`)}</div>`; }
+}
+
+/* ---------- Photos & Step Inside ---------- */
+function renderPhotos(box, d) {
+  const photos = arr(d.photos).slice(0, 4), ins = d.inside || {};
+  let h = `<h3 style="margin-top:0">${esc(d.title || 'Photos & Step Inside')}</h3>${d.intro ? `<p class="lead">${rich(d.intro)}</p>` : ''}
+   <div class="gal">${photos.map((p, i) => `<div class="gslot"><div id="gph${i}"></div><div class="cap">${rich(p.caption)}</div></div>`).join('')}</div>
+   <p class="note">Only verified photos are shown: the archive's own title or the picture itself has to match ${esc(state.company)}. Where none is found, the spot stays empty rather than showing a look-alike.</p>
+   <div class="inside" id="insideBox"><h4 style="margin-top:0">🚪 Step Inside</h4><p class="readable">${rich(ins.caption || '')}</p><div id="insidePh"></div><div id="insideAi"></div></div>
+   <div class="plist readable">${arr(d.paras).map(p => `<p>${rich(p)}</p>`).join('')}</div>
+   ${d.sure ? `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>` : ''}${reportBar('photos', false)}`;
+  box.innerHTML = h;
+  photos.forEach((p, i) => loadPhoto($('gph' + i), p.q, `${state.company}: ${p.caption}`, { none: 'No verified photo of this was found in the free archives.' }));
+  (async () => {
+    const found = ins.q ? await loadPhoto($('insidePh'), ins.q, `INSIDE ${state.company}: ${ins.caption || ''}`, {}) : [];
+    const slot = $('insideAi'); if (!slot) return;
+    if (!found.length) slot.innerHTML = `<p class="note">No verified photo of the inside was found in the free archives, so here's an AI recreation instead (labeled, not an actual photo):</p>`;
+    if (ins.ai_image) slot.append(aiArea(ins.ai_image));
+  })();
+}
+
+/* ---------- Test Your Knowledge ---------- */
+let QZ = null;
+function renderQuiz(box, d) {
+  QZ = { qs: arr(d.questions).filter(q => q && arr(q.options).length >= 2), i: 0, score: 0, title: d.title || 'Test Your Knowledge' };
+  drawQuiz();
+}
+function drawQuiz() {
+  const box = $('exhibit'); if (!box || !QZ) return;
+  if (QZ.i >= QZ.qs.length) {
+    const pct = QZ.qs.length ? QZ.score / QZ.qs.length : 0;
+    box.innerHTML = `<h3 style="margin-top:0">${esc(QZ.title)}</h3><div class="qcard"><h4 style="margin-top:0">You scored ${QZ.score} of ${QZ.qs.length}!</h4><p>${pct === 1 ? 'Perfect score. You could give the tour!' : pct >= .6 ? 'Nicely done. You know your business history.' : 'Good start. Walk through a few more exhibits and try again.'}</p><div class="row"><button class="btn" data-qz="restart"><i class="ti ti-refresh"></i> Take it again</button><button class="btn ghost" data-sec="ask">Ask Mr. Paul a question</button><button class="btn ghost" data-go="home">Back to the entrance</button></div></div>`;
+    return;
+  }
+  const q = QZ.qs[QZ.i];
+  box.innerHTML = `<h3 style="margin-top:0">${esc(QZ.title)}</h3><p class="note">Question ${QZ.i + 1} of ${QZ.qs.length} · Score: ${QZ.score}</p>
+   <div class="qcard"><b class="readable" style="font-size:1.1em">${rich(q.q)}</b><div class="qopts">${arr(q.options).map((o, k) => `<button data-qa="${k}">${String.fromCharCode(65 + k)}. ${rich(o)}</button>`).join('')}</div><div id="qwhy"></div></div>`;
+}
+function answerQuiz(k) {
+  const q = QZ.qs[QZ.i]; const right = parseInt(q.answer, 10);
+  document.querySelectorAll('.qopts button').forEach((b, j) => { b.disabled = true; if (j === right) b.classList.add('right'); else if (j === k) b.classList.add('wrong'); });
+  if (k === right) QZ.score++;
+  $('qwhy').innerHTML = `<div class="qwhy"><b>${k === right ? '✅ Right!' : '❌ Not quite.'}</b> ${rich(q.why || '')}</div><div class="row" style="margin-top:10px"><button class="btn" data-qz="next">${QZ.i + 1 < QZ.qs.length ? 'Next question' : 'See my score'} <i class="ti ti-arrow-right"></i></button></div>`;
+}
+
+/* ---------- Ask Mr. Paul ---------- */
+const CHATS = {};
+function renderAsk(box) {
+  const co = state.company; const hist = CHATS[co] = CHATS[co] || [];
+  const ctx = state.askContext || '';
+  box.innerHTML = `<h3 style="margin-top:0">Ask Mr. Paul</h3><p class="lead">Ask anything about ${esc(co)}: who, what, why, how it worked, what happened next. Mr. Paul will ask you a quick question back if he needs more to answer well.</p>
+   ${ctx ? `<p class="note">You came from: <b>${esc(ctx)}</b></p>` : ''}
+   <div class="chat" id="chatLog">${hist.length ? hist.map(chatMsg).join('') : `<div class="msg them"><span class="who">Mr. Paul</span><p>Welcome to the ${esc(co)} exhibit! What would you like to know?</p></div>`}</div>
+   <div class="ex" style="margin-top:8px">Examples: Why did it close? · Who was its biggest rival? · What was it like to work there?</div>
+   <div class="chatin"><textarea id="askIn" maxlength="600"></textarea>${micBtn('askIn')}<button class="btn" id="askGo" data-ask="1">Ask</button></div>
+   <div class="reportbar"><button class="btn small ghost" data-copy="chatLog" data-copyt="${esc(co)} (questions and answers)"><i class="ti ti-copy"></i> Get Another AI's Take</button>${state.industry && catIndex(state.cat) ? `<button class="btn small" data-go="cat:${catIndex(state.cat).join('-')}"><i class="ti ti-arrow-back-up"></i> Back to the ${esc(state.cat)} gallery</button>` : `<button class="btn small" data-sec="story"><i class="ti ti-book-2"></i> Back to The Company Story</button>`}</div>`;
+  const log = $('chatLog'); log.scrollTop = log.scrollHeight;
+}
+function chatMsg(m) { return `<div class="msg ${m.who === 'me' ? 'me' : 'them'}">${m.who === 'me' ? '' : `<span class="who">${esc(m.name || 'Mr. Paul')}</span>`}${arr(m.paras).map(p => `<p>${rich(p)}</p>`).join('') || `<p>${esc(m.text)}</p>`}</div>`; }
+async function sendAsk() {
+  const inp = $('askIn'); const q = (inp.value || '').trim(); if (!q) { toast('Type or speak a question first.'); return; }
+  stopMic(); const co = state.company; const hist = CHATS[co] = CHATS[co] || [];
+  hist.push({ who: 'me', text: q }); inp.value = '';
+  const log = $('chatLog'); log.innerHTML = hist.map(chatMsg).join('') + `<div class="msg them" id="typing"><span class="who">Mr. Paul</span><div class="ai-wait"><span class="hg hg-sm"></span><span>Thinking…</span></div></div>`; log.scrollTop = log.scrollHeight;
+  $('askGo').disabled = true;
+  try {
+    const d = await api({ mode: 'ask', company: co, category: state.cat, context: state.askContext || '', question: q, history: hist.slice(0, -1).map(m => ({ who: m.who, text: m.text || arr(m.paras).join(' ') })) });
+    hist.push({ who: 'them', paras: arr(d.paras), text: arr(d.paras).join(' ') });
+  } catch (e) { hist.push({ who: 'them', paras: [e.message], text: e.message }); }
+  if ($('chatLog')) { $('chatLog').innerHTML = hist.map(chatMsg).join(''); $('chatLog').scrollTop = $('chatLog').scrollHeight; $('askGo').disabled = false; }
+}
+
+/* ---------- Meet the Founder (simulated) ---------- */
+const FCHATS = {};
+let founderVoiceOn = true;
+async function openFounder() {
+  const co = state.company; const f = STORY[co] && STORY[co].founder; if (!f) return;
+  const box = $('founderBox'); if (!box) return;
+  const key = co; const hist = FCHATS[key] = FCHATS[key] || [];
+  box.innerHTML = `<h4 style="margin-top:0">🎩 Meet ${esc(f.name)}</h4>
+   <div class="sim">Simulated conversation based on the historical record. These are not ${esc(f.name)}'s real words.</div>
+   <div class="row" style="margin-bottom:8px"><button class="btn small ghost" id="fVoice" data-fvoice="1">${founderVoiceOn ? '🔊 Voice on' : '🔇 Voice off'}</button><button class="btn small ghost" data-fclose="1">Close</button></div>
+   <div class="chat" id="fLog"></div><div class="sugg" id="fSugg"></div>
+   <div class="chatin"><textarea id="fIn" maxlength="600"></textarea>${micBtn('fIn')}<button class="btn copper" id="fGo" data-fsend="1">Send</button></div>
+   <div class="reportbar"><button class="btn small ghost" data-copy="fLog" data-copyt="a simulated conversation with ${esc(f.name)}"><i class="ti ti-copy"></i> Get Another AI's Take</button></div>`;
+  if (hist.length) { drawFounder(); return; }
+  await founderTurn('');
+}
+function drawFounder(sugg) {
+  const co = state.company; const f = STORY[co].founder; const hist = FCHATS[co] || [];
+  const log = $('fLog'); if (!log) return;
+  log.innerHTML = hist.map(m => chatMsg(Object.assign({ name: f.name + ' (simulated)' }, m))).join('');
+  log.scrollTop = log.scrollHeight;
+  if (sugg !== undefined) $('fSugg').innerHTML = arr(sugg).slice(0, 3).map(s => `<button data-fsugg="${esc(s)}">${esc(s)}</button>`).join('');
+}
+async function founderTurn(msg) {
+  const co = state.company; const f = STORY[co].founder; const hist = FCHATS[co] = FCHATS[co] || [];
+  if (msg) hist.push({ who: 'me', text: msg });
+  drawFounder([]);
+  const log = $('fLog'); log.insertAdjacentHTML('beforeend', `<div class="msg them" id="ftyping"><span class="who">${esc(f.name)}</span><div class="ai-wait"><span class="hg hg-sm"></span><span>${msg ? 'Thinking it over…' : 'Walking over to say hello…'}</span></div></div>`); log.scrollTop = log.scrollHeight;
+  if ($('fGo')) $('fGo').disabled = true;
+  try {
+    const d = await api({ mode: 'founder', company: co, category: state.cat, founder: f.name, message: msg, history: hist.slice(0, msg ? -1 : undefined).map(m => ({ who: m.who, text: m.text || arr(m.paras).join(' ') })) });
+    hist.push({ who: 'them', paras: arr(d.paras), text: arr(d.paras).join(' ') });
+    drawFounder(d.suggest);
+    if (founderVoiceOn) { const els = [...document.querySelectorAll('#fLog .msg.them')].slice(-1); readEls(els, f.gender === 'f' ? 'f2' : 'm5', 'Founder'); }
+  } catch (e) { hist.push({ who: 'them', paras: [e.message], text: e.message }); drawFounder([]); }
+  if ($('fGo')) $('fGo').disabled = false;
+}
+
+/* ---------- Business Battle ---------- */
+function battle(a, b) {
+  nav(); state = { view: 'battle' };
+  const ex = [['Sears', 'Montgomery Ward'], ['Coca-Cola', 'Pepsi'], ["McDonald's", 'Burger King'], ['Kodak', 'Polaroid'], ['Blockbuster', 'Netflix'], ['Atari', 'Nintendo']];
+  V().innerHTML = crumb([{ t: 'Business Battle' }]) + `<h2>Business Battle</h2><p class="lead">Pick two rivals and see how they stacked up: price, convenience, innovation, marketing, and who came out ahead in the long run.</p>
+   <div class="vs"><div><label for="bA"><b>Company 1</b></label><input class="field" id="bA" type="text" maxlength="60" list="allcos" autocomplete="off" value="${esc(a || '')}"></div><div class="vsb">vs.</div><div><label for="bB"><b>Company 2</b></label><input class="field" id="bB" type="text" maxlength="60" list="allcos" autocomplete="off" value="${esc(b || '')}"></div></div>
+   <div class="row"><button class="btn copper" data-battle="go"><i class="ti ti-swords"></i> Start the Battle</button></div>
+   <div class="ex" style="margin-top:10px">Classic matchups:</div><div class="sugg">${ex.map(p => `<button data-battle="${esc(p[0])}|${esc(p[1])}">${esc(p[0])} vs. ${esc(p[1])}</button>`).join('')}</div>
+   <div id="battleOut"></div>`;
+  toTop(); say('Business Battle: pick two rivals.');
+  if (a && b) runBattle();
+}
+async function runBattle() {
+  const a = ($('bA').value || '').trim(), b = ($('bB').value || '').trim();
+  if (!a || !b) { toast('Pick two companies.'); return; }
+  if (a.toLowerCase() === b.toLowerCase()) { toast('Pick two different companies.'); return; }
+  const sid = ++navId; stopRead();
+  const out = $('battleOut'); out.innerHTML = loading(`${a} vs. ${b}: setting up the ring…`);
+  try {
+    const d = await get('battle:' + [a, b].map(s => s.toLowerCase()).sort().join('|'), { mode: 'battle', a, b });
+    if (sid !== navId) return;
+    if (d.unknown) { out.innerHTML = `<div class="err">${esc(d.message)}</div>`; return; }
+    let h = `<div id="battleBox"><h3>${esc(d.title || a + ' vs. ' + b)}</h3>${d.intro ? `<p class="lead readable">${rich(d.intro)}</p>` : ''}`;
+    if (d.table && arr(d.table.rows).length) h += `<table class="tbl">${`<tr>${arr(d.table.cols).map(c => `<th>${esc(c)}</th>`).join('')}</tr>`}${arr(d.table.rows).map(r => `<tr>${arr(r).map(c => `<td>${rich(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+    if (arr(d.rounds).length) h += `<h4>The rounds</h4><div class="rounds readable">${arr(d.rounds).map(r => `<div class="round"><span class="w">${esc(r.winner)}</span> <b>${esc(r.title)}</b><p style="margin:4px 0 0">${rich(r.text)}</p></div>`).join('')}</div>`;
+    h += `<div class="plist readable" style="margin-top:12px">${arr(d.paras).map(p => `<p>${rich(p)}</p>`).join('')}</div>`;
+    if (d.verdict && d.verdict.text) h += `<div class="lesson">🏆 ${rich(d.verdict.text)}</div>`;
+    if (d.lesson) h += `<div class="lesson">💡 ${rich(d.lesson)}</div>`;
+    if (d.sure) h += `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>`;
+    h += `</div><div class="reportbar"><button class="btn small" data-co="${esc(a)}">Open the ${esc(a)} story</button><button class="btn small" data-co="${esc(b)}">Open the ${esc(b)} story</button><button class="btn small ghost" data-copy="battleBox" data-copyt="${esc(a)} vs. ${esc(b)}"><i class="ti ti-copy"></i> Get Another AI's Take</button></div>`;
+    out.innerHTML = h;
+  } catch (e) { if (sid === navId) out.innerHTML = errBox(e.message, 'data-battle="go"'); }
+}
+
+/* ---------- Guess the Business ---------- */
+const GS = { score: 0, played: 0, avoid: [], level: 'medium', game: null };
+function guess() {
+  nav(); state = { view: 'guess' };
+  V().innerHTML = crumb([{ t: 'Guess the Business' }]) + `<h2>Guess the Business</h2><p class="lead">Five clues, hardest first. Guess after any clue. The fewer clues you need, the better!</p>
+   <div class="row levels">${['easy', 'medium', 'hard'].map(l => `<button class="btn small ${GS.level === l ? '' : 'ghost'}" data-level-pick="${l}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}<span class="note" style="margin-left:8px">Score this visit: ${GS.score} of ${GS.played}</span></div>
+   <div id="guessOut" style="margin-top:12px"><button class="btn copper" data-guess="new"><i class="ti ti-player-play"></i> Start a round</button></div>`;
+  toTop(); say('Guess the Business: pick a level and start a round.');
+}
+async function newGuess() {
+  const sid = ++navId; stopRead(); const out = $('guessOut');
+  out.innerHTML = loading('Picking a mystery business…');
+  try {
+    const d = await api({ mode: 'guess', level: GS.level, avoid: GS.avoid, pool: ALLCOS.join(', ') });
+    if (sid !== navId) return;
+    GS.game = { d, shown: 1, done: false, tries: 0 }; GS.avoid.push(d.answer);
+    drawGuess();
+  } catch (e) { if (sid === navId) out.innerHTML = errBox(e.message, 'data-guess="new"'); }
+}
+function drawGuess(msg) {
+  const g = GS.game; const out = $('guessOut'); if (!g || !out) return;
+  const clues = arr(g.d.clues);
+  let h = `<ol class="clues readable">${clues.slice(0, g.shown).map(c => `<li>${rich(c)}</li>`).join('')}</ol>`;
+  if (!g.done) {
+    h += `<div class="ownrow"><input id="gIn" type="text" maxlength="60" autocomplete="off" list="allcos">${micBtn('gIn')}<button class="btn copper" data-guess="check">Guess</button></div>
+     <div class="row" style="margin-top:8px">${g.shown < clues.length ? `<button class="btn small ghost" data-guess="clue">Show clue ${g.shown + 1}</button>` : ''}<button class="btn small ghost" data-guess="reveal">I give up, tell me</button></div>`;
+    if (msg) h += `<p class="err">${esc(msg)}</p>`;
+  } else {
+    h += `<div class="qcard"><h4 style="margin-top:0">${g.won ? `🎉 You got it in ${g.shown} clue${g.shown > 1 ? 's' : ''}!` : 'The answer:'} ${esc(g.d.answer)}</h4><p class="readable">${rich(g.d.reveal || '')}</p>
+     <div class="row"><button class="btn" data-co="${esc(g.d.answer)}">Open the ${esc(g.d.answer)} story</button><button class="btn copper" data-guess="new">Next round</button></div><p class="note">Score this visit: ${GS.score} of ${GS.played}</p></div>`;
+  }
+  out.innerHTML = h;
+}
+const nm = s => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/['’`.]/g, '').replace(/\b(the|inc|co|company|corporation|corp|stores?|brand)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+function guessMatches(gu, ans, also) {
+  const G = nm(gu); if (!G) return false;
+  return [ans].concat(arr(also)).some(a => { const A = nm(a); if (!A) return false; return G === A || G.replace(/ /g, '') === A.replace(/ /g, '') || (G.length >= 3 && (' ' + A + ' ').includes(' ' + G + ' ')) || (A.length >= 4 && (' ' + G + ' ').includes(' ' + A + ' ')); });
+}
+function checkGuess() {
+  const g = GS.game; const v = ($('gIn').value || '').trim(); if (!v) { toast('Type or speak your guess.'); return; }
+  stopMic(); g.tries++;
+  if (guessMatches(v, g.d.answer, g.d.also)) { g.done = true; g.won = true; GS.score++; GS.played++; drawGuess(); }
+  else if (g.shown < arr(g.d.clues).length) { g.shown++; drawGuess(`"${v}" isn't it. Here's another clue.`); }
+  else drawGuess(`"${v}" isn't it. Try again, or tap I give up.`);
+}
+
+/* ---------- Brands We Lost ---------- */
+async function lost() {
+  const sid = nav(); state = { view: 'lost' };
+  V().innerHTML = crumb([{ t: 'Brands We Lost' }]) + `<h2>Brands We Lost</h2><p class="lead">The stores, restaurants and names that disappeared. Tap any one to walk through its story.</p><div id="lostOut">${loading('Dusting off the memories…')}</div>`;
+  toTop(); say('Brands We Lost.');
+  try {
+    const d = await get('lost', { mode: 'lost' });
+    if (sid !== navId) return;
+    $('lostOut').innerHTML = `${d.intro ? `<p class="readable">${rich(d.intro)}</p>` : ''}<div class="lostgrid readable">${arr(d.brands).map(b => `<button class="lostcard" data-co="${esc(b.name)}"><b>${esc(b.name)}</b><span class="y">${esc(b.years || '')} · ${esc(b.category || '')}</span><p>${rich(b.why)}</p></button>`).join('')}</div>`;
+  } catch (e) { if (sid === navId) $('lostOut').innerHTML = errBox(e.message, 'data-wing="lost"'); }
+}
+
+/* ---------- Choose a Decade ---------- */
+function decades() {
+  nav(); state = { view: 'decade' };
+  V().innerHTML = crumb([{ t: 'Choose a Decade' }]) + `<h2>Choose a Decade</h2><p class="lead">Twelve eras of American business, from colonial merchants to the age of AI. Pick one.</p>
+   <div class="eras">${ERAS.map((e, i) => `<button class="era" data-era="${i}"><span>${esc(e.y)}</span><b>${esc(e.n)}</b></button>`).join('')}</div><div id="eraOut"></div>`;
+  toTop(); say('Choose a Decade.');
+}
+async function openEra(i) {
+  const e = ERAS[i]; const sid = ++navId; stopRead(); const out = $('eraOut');
+  document.querySelectorAll('.era').forEach((b, k) => b.style.borderColor = k === i ? 'var(--copper)' : '');
+  out.innerHTML = loading(`Traveling to ${e.n} (${e.y})…`);
+  out.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  try {
+    const d = await get('era:' + i, { mode: 'decade', era: `${e.n}, ${e.y}` });
+    if (sid !== navId) return;
+    let h = `<div id="eraBox"><h3>${esc(d.title || e.n)} <span class="note">(${esc(e.y)})</span></h3><div class="twocol"><div class="plist readable">${arr(d.paras).map(p => `<div class="phead">${esc(p.head || '')}</div><p>${rich(p.text || p)}</p>`).join('')}</div><div><div id="eraMedia"></div>`;
+    if (arr(d.prices).length) h += `<h4>What things cost</h4><div class="prices" style="grid-template-columns:repeat(2,1fr)">${arr(d.prices).map(p => `<div class="price"><div class="p">${esc(p.price)}</div><div class="note">${esc(p.item)}</div></div>`).join('')}</div>`;
+    h += `</div></div><h4>Businesses that mattered</h4><div class="cos">${arr(d.businesses).map(b => `<button class="co" data-co="${esc(b.name)}" title="${esc(b.note || '')}">${esc(b.name)}<div class="note" style="font-family:Inter;font-weight:500;font-size:12.5px">${esc(b.note || '')}</div></button>`).join('')}</div>`;
+    if (d.sure) h += `<div class="sure"><b>How sure are we?</b> ${esc(d.sure)}</div>`;
+    h += `</div><div class="reportbar">${i > 0 ? `<button class="btn small ghost" data-era="${i - 1}"><i class="ti ti-arrow-left"></i> ${esc(ERAS[i - 1].n)}</button>` : ''}${i < ERAS.length - 1 ? `<button class="btn small" data-era="${i + 1}">${esc(ERAS[i + 1].n)} <i class="ti ti-arrow-right"></i></button>` : ''}<button class="btn small ghost" data-copy="eraBox" data-copyt="American business, ${esc(e.y)}"><i class="ti ti-copy"></i> Get Another AI's Take</button></div>`;
+    out.innerHTML = h;
+    if (d.ai_image) $('eraMedia').append(aiArea(d.ai_image));
+  } catch (err) { if (sid === navId) out.innerHTML = errBox(err.message, `data-era="${i}"`); }
+}
+
+/* ---------- Get Another AI's Take ---------- */
+async function copyFor(elId, title) {
+  const el = $(elId); if (!el) return;
+  const body = el.innerText.replace(/See a Realistic AI Image|Tell Me More ›|Checking the archives for a verified photo…/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  const t = `Here is a report from The Business History Museum (Learn...Wow!) about ${title}. Please give me another perspective: check the facts and dates, point out anything that may be wrong or out of date, and add important details I should know.\n\n${body}`;
+  try { await navigator.clipboard.writeText(t); toast('Copied. Paste it into ChatGPT, Gemini or any AI for another look.'); }
+  catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); toast('Copied. Paste it into any AI for another look.'); } catch (x) { toast('Copy did not work in this browser.'); } a.remove(); }
+}
+
+/* ---------- "See a Realistic AI Image" (Gemini, made only when tapped, kept for this visit only) ---------- */
+const aiMem = {};
+function aiEl(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const k in (props || {})) {
+    if (k === 'text') n.textContent = props[k];
+    else if (k === 'class') n.className = props[k];
+    else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), props[k]);
+    else n.setAttribute(k, props[k]);
+  }
+  kids.forEach(c => n.append(c));
+  return n;
+}
+function aiArea(desc) {
+  desc = String(desc || '');
+  const key = desc.slice(0, 300);
+  const box = aiEl('div', { class: 'ai-area' });
+  const btn = aiEl('button', { class: 'ai-btn', type: 'button', text: '✨ See a Realistic AI Image' });
+  const wait = aiEl('div', { class: 'ai-wait hide' }, aiEl('span', { class: 'hg hg-sm', 'aria-hidden': 'true' }), aiEl('span', { text: 'Making a realistic picture (about 30 seconds)…' }));
+  const note = aiEl('div', { class: 'ai-note hide' });
+  const pic = aiEl('div', { class: 'ai-pic hide' });
+  box.append(btn, wait, pic, note);
+  let cur = null, tweaks = 0;
+  const show = d => {
+    cur = d; pic.innerHTML = '';
+    const im = aiEl('img', { src: 'data:' + d.type + ';base64,' + d.data, alt: 'AI recreation', title: 'Tap to see it bigger' });
+    im.addEventListener('click', () => openBig(im, cur));
+    const input = aiEl('input', { type: 'text', maxlength: '200', autocomplete: 'off', 'aria-label': 'Change the picture', 'data-no-erase': '1' });
+    const go = aiEl('button', { type: 'button', text: 'Update' });
+    const tweak = async () => {
+      const change = input.value.trim(); if (!change) return;
+      if (tweaks >= 4) { note.textContent = "That's the most changes for one picture."; note.classList.remove('hide'); return; }
+      go.disabled = true; note.classList.add('hide'); wait.classList.remove('hide');
+      try { const d2 = await callAi({ prompt: desc, edit: cur, change }); tweaks++; aiMem[key] = d2; show(d2); }
+      catch (e) { note.textContent = e.message; note.classList.remove('hide'); go.disabled = false; }
+      wait.classList.add('hide');
+    };
+    go.onclick = tweak; input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tweak(); } });
+    pic.append(im, aiEl('div', { class: 'ai-label', text: 'AI recreation, not an actual photo' }),
+      aiEl('div', { class: 'ai-row' }, aiEl('button', { class: 'ai-dl', type: 'button', text: '⬇ Download Picture', onclick: () => downloadPic(cur) })),
+      aiEl('div', { class: 'ai-tweak' }, aiEl('label', { text: 'Change the picture?' }), aiEl('div', { class: 'ai-hint', text: 'Examples: make it black and white · show more customers · zoom in on the counter' }), aiEl('div', { class: 'ai-trow' }, input, go)));
+    pic.classList.remove('hide'); btn.classList.add('hide');
+  };
+  if (aiMem[key]) show(aiMem[key]);
+  btn.onclick = async () => {
+    btn.classList.add('hide'); note.classList.add('hide'); wait.classList.remove('hide');
+    try { const d = await callAi({ prompt: desc }); aiMem[key] = d; show(d); }
+    catch (e) { note.textContent = e.message; note.classList.remove('hide'); btn.textContent = '✨ Try the Realistic AI Image again'; btn.classList.remove('hide'); }
+    wait.classList.add('hide');
+  };
+  return box;
+}
+async function callAi(body) {
+  const r = await fetch('/api/aiimage', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.data) throw new Error(d.error || d.message || "The picture couldn't be made this time.");
+  return { type: d.type, data: d.data };
+}
+function downloadPic(d) {
+  if (!d) return;
+  const bytes = Uint8Array.from(atob(d.data), c => c.charCodeAt(0));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: d.type }));
+  a.download = ('business-history-museum ' + (state.company || '')).replace(/[^a-z0-9 _-]+/gi, '').trim().replace(/\s+/g, '-').toLowerCase().slice(0, 50) + '-ai-image.' + (d.type.indexOf('jpeg') > -1 ? 'jpg' : 'png');
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+let bigPic = null;
+function openBig(imgEl, aiData) {
+  const lb = $('lwlb'); if (!lb || !imgEl.src) return;
+  bigPic = aiData; $('lwlbImg').src = imgEl.src;
+  $('lwlbLbl').classList.toggle('hide', !aiData); $('lwlbDl').classList.toggle('hide', !aiData);
+  const top = imgEl.getBoundingClientRect().top + window.scrollY;
+  lb.style.height = Math.max(document.documentElement.scrollHeight, top + 1400) + 'px';
+  $('lwlbIn').style.marginTop = Math.max(0, top - 60) + 'px';
+  lb.style.display = 'block';
+}
+function closeBig() { const lb = $('lwlb'); if (lb) lb.style.display = 'none'; }
+
+/* ---------- Listen: the museum guide reads aloud (Pause, Stop, Restart) ---------- */
+let VOICE_ON = null;
+fetch('/api/speak').then(r => r.json()).then(j => { VOICE_ON = !!j.voices_on; }).catch(() => { VOICE_ON = false; });
+const rd = { token: 0, on: false, paused: false, audio: null, done: null, els: [], voice: 'm4', pers: 'Curator' };
+const audioCache = {};
+function getAudio(text, voice, pers) {
+  const k = voice + '|' + pers + '|' + text;
+  if (!audioCache[k]) audioCache[k] = fetch('/api/speak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice, pers }) })
+    .then(r => r.ok ? r.json() : null).then(j => j && j.audio ? 'data:audio/mpeg;base64,' + j.audio : null).catch(() => null);
+  return audioCache[k];
+}
+function playChunk(text, voice, pers, tok) {
+  return new Promise(async res => {
+    rd.done = res;
+    const src = VOICE_ON === false ? null : await getAudio(text, voice, pers);
+    if (tok !== rd.token) return res();
+    if (src) { const a = new Audio(src); rd.audio = a; a.onended = () => res(); a.onerror = () => res(); a.play().catch(() => res()); }
+    else if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.onend = () => res(); u.onerror = () => res(); speechSynthesis.speak(u); }
+    else res();
+  });
+}
+function clearHi() { document.querySelectorAll('.reading').forEach(e => e.classList.remove('reading')); }
+async function readEls(els, voice, pers) {
+  stopRead(); els = els.filter(e => e && e.offsetParent !== null && e.innerText.trim());
+  if (!els.length) { say('Nothing to read here yet.'); return; }
+  const tok = ++rd.token; rd.on = true; rd.paused = false; rd.els = els; rd.voice = voice; rd.pers = pers;
+  $('bListen').classList.add('on'); $('bPause').textContent = 'Pause';
+  for (let i = 0; i < els.length; i++) {
+    if (tok !== rd.token) return;
+    clearHi(); els[i].classList.add('reading');
+    const text = els[i].innerText.replace(/\s+/g, ' ').trim().slice(0, 2400);
+    if (i + 1 < els.length && VOICE_ON !== false) getAudio(els[i + 1].innerText.replace(/\s+/g, ' ').trim().slice(0, 2400), voice, pers);
+    await playChunk(text, voice, pers, tok);
+    while (rd.paused && tok === rd.token) await sleep(200);
+  }
+  if (tok === rd.token) { clearHi(); rd.on = false; $('bListen').classList.remove('on'); }
+}
+function listen() {
+  const els = [...document.querySelectorAll('#view .readable p, #view .readable .phead, #view .readable .item, #view .readable .tli, #view .readable li, #view .readable .round, #view .readable .lostcard, #view p.readable, #view b.readable, #view ol.readable li')];
+  const uniq = els.filter((e, i) => !els.some((o, j) => j !== i && o !== e && o.contains(e)));
+  readEls(uniq, $('voicePick').value, 'Curator');
+}
+function stopRead() {
+  rd.token++; rd.on = false; rd.paused = false;
+  if (rd.audio) { try { rd.audio.pause(); } catch (e) {} rd.audio = null; }
+  if ('speechSynthesis' in window) try { speechSynthesis.cancel(); } catch (e) {}
+  if (rd.done) { const d = rd.done; rd.done = null; d(); }
+  clearHi(); if ($('bListen')) $('bListen').classList.remove('on'); if ($('bPause')) $('bPause').textContent = 'Pause';
+}
+function pauseRead() {
+  if (!rd.on) return;
+  rd.paused = !rd.paused;
+  if (rd.audio) { if (rd.paused) rd.audio.pause(); else rd.audio.play().catch(() => {}); }
+  if ('speechSynthesis' in window) try { rd.paused ? speechSynthesis.pause() : speechSynthesis.resume(); } catch (e) {}
+  $('bPause').textContent = rd.paused ? 'Continue' : 'Pause';
+}
+function restartRead() { if (rd.els.length) readEls(rd.els, rd.voice, rd.pers); else listen(); }
+
+/* ---------- mic (stays on until you send) ---------- */
+let rec = null, recBtn = null;
+function toggleMic(inputId) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast("Your browser doesn't support the microphone here. You can type instead."); return; }
+  if (rec) { stopMic(); return; }
+  rec = new SR(); rec.lang = 'en-US'; rec.interimResults = false;
+  recBtn = $('mic_' + inputId); if (recBtn) recBtn.classList.add('on');
+  rec.onresult = e => { const t = e.results[e.resultIndex][0].transcript; const el = $(inputId); if (el) el.value = (el.value + ' ' + t).trim(); };
+  rec.onend = () => { if (recBtn) recBtn.classList.remove('on'); rec = null; };
+  rec.onerror = () => { if (recBtn) recBtn.classList.remove('on'); rec = null; toast("I couldn't hear that. Check the microphone permission, or type instead."); };
+  rec.start();
+}
+function stopMic() { if (rec) { try { rec.stop(); } catch (e) {} } if (recBtn) recBtn.classList.remove('on'); rec = null; }
+
+/* ---------- one click handler for the whole museum ---------- */
+document.addEventListener('click', e => {
+  const t = e.target; if (!t || !t.closest) return;
+  if (t.id === 'lwlbX' || t.id === 'lwlbImg' || t.id === 'lwlb' || t.id === 'lwlbIn') { closeBig(); return; }
+  if (t.id === 'lwlbDl') { downloadPic(bigPic); return; }
+  if (t.tagName === 'IMG' && t.closest('figure')) { openBig(t, null); return; }
+  const b = t.closest('button, a[data-go]'); if (!b) return;
+  const ds = b.dataset;
+  if (ds.mic) { toggleMic(ds.mic); return; }
+  if (ds.go) { if (ds.go === 'home') home(); else if (ds.go.startsWith('cat:')) { const [g, c] = ds.go.slice(4).split('-').map(Number); lobby(g, c); } return; }
+  if (ds.wing) { ({ battle: () => battle(), guess, lost, decade: decades })[ds.wing](); return; }
+  if (ds.co) { company(ds.co, state.view === 'lobby' ? GROUPS[state.gi].cats[state.ci].name : catOf(ds.co)); return; }
+  if (ds.cat && ds.cat !== '-') { const [g, c] = ds.cat.split('-').map(Number); lobby(g, c); return; }
+  if (ds.own) { const v = ($(ds.own).value || '').trim(); if (!v) { toast('Type or speak a company name first.'); return; } stopMic(); company(v, ds.owncat || catOf(v)); return; }
+  if (ds.sec) { if (state.view !== 'company') return; if (ds.sec !== 'ask') state.askContext = ''; openSection(ds.sec); toTopExhibit(); return; }
+  if (ds.dbl) { openSection(ds.dbl, true); toTopExhibit(); return; }
+  if (ds.askctx !== undefined) { if (state.view === 'company') { state.askContext = ds.askctx; openSection('ask'); toTopExhibit(); } else { lobbyAsk(ds.askctx); } return; }
+  if (ds.copy) { copyFor(ds.copy, ds.copyt || 'this exhibit'); return; }
+  if (ds.tl !== undefined) { tellMore(parseInt(ds.tl, 10), 0); return; }
+  if (ds.more !== undefined) { tellMore(parseInt(ds.more, 10), parseInt(ds.level || 0, 10)); return; }
+  if (ds.pick) { const n = parseInt(($('pickN').value || '').trim(), 10); if (!(n >= 1 && TL && n <= TL.length)) { toast(`Pick a number from 1 to ${TL ? TL.length : 12}.`); return; } tellMore(n - 1, 0); return; }
+  if (ds.tlback) { const p = $('morePanel'); if (p) p.innerHTML = ''; stopRead(); const nb = $('nums'); if (nb) nb.scrollIntoView({ behavior: 'smooth', block: 'center' }); document.querySelectorAll('#nums button').forEach(x => x.classList.remove('on')); return; }
+  if (ds.qa !== undefined) { answerQuiz(parseInt(ds.qa, 10)); return; }
+  if (ds.qz) { if (ds.qz === 'next') { QZ.i++; drawQuiz(); } else { QZ.i = 0; QZ.score = 0; drawQuiz(); } return; }
+  if (ds.ask) { sendAsk(); return; }
+  if (ds.founder) { openFounder(); return; }
+  if (ds.fsend) { const v = ($('fIn').value || '').trim(); if (!v) { toast('Type or speak something to say.'); return; } stopMic(); $('fIn').value = ''; founderTurn(v); return; }
+  if (ds.fsugg) { founderTurn(ds.fsugg); return; }
+  if (ds.fvoice) { founderVoiceOn = !founderVoiceOn; b.textContent = founderVoiceOn ? '🔊 Voice on' : '🔇 Voice off'; if (!founderVoiceOn) stopRead(); return; }
+  if (ds.fclose) { stopRead(); openSection('story'); return; }
+  if (ds.battle) { if (ds.battle !== 'go') { const [a, c] = ds.battle.split('|'); $('bA').value = a; $('bB').value = c; } runBattle(); return; }
+  if (ds.levelPick) { GS.level = ds.levelPick; guess(); return; }
+  if (ds.guess) { if (ds.guess === 'new') newGuess(); else if (ds.guess === 'clue') { GS.game.shown++; drawGuess(); } else if (ds.guess === 'reveal') { GS.game.done = true; GS.game.won = false; GS.played++; drawGuess(); } else checkGuess(); return; }
+  if (ds.era !== undefined) { openEra(parseInt(ds.era, 10)); return; }
+  if (ds.sz) { document.documentElement.style.setProperty('--fs', ds.sz + 'px'); return; }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeBig();
+  if (e.key === 'Enter' && !e.shiftKey && e.target && e.target.id) {
+    const id = e.target.id;
+    if (id === 'own' || id === 'lobOwn') { e.preventDefault(); const btn = document.querySelector(`[data-own="${id}"]`); if (btn) btn.click(); }
+    else if (id === 'askIn') { e.preventDefault(); sendAsk(); }
+    else if (id === 'fIn') { e.preventDefault(); document.querySelector('[data-fsend]').click(); }
+    else if (id === 'gIn') { e.preventDefault(); checkGuess(); }
+    else if (id === 'pickN') { e.preventDefault(); document.querySelector('[data-pick]').click(); }
+    else if (id === 'bA' || id === 'bB') { e.preventDefault(); runBattle(); }
+  }
+});
+function toTopExhibit() { const ex = $('exhibits'); if (ex) { const y = ex.getBoundingClientRect().top + window.scrollY - 10; if (window.scrollY > y) window.scrollTo({ top: y, behavior: 'smooth' }); } }
+// Ask a Follow-Up from a gallery lobby: opens Ask Mr. Paul about the industry
+function lobbyAsk(ctx) {
+  const c = GROUPS[state.gi].cats[state.ci];
+  nav(); state = { view: 'company', company: 'The ' + c.name + ' industry', cat: c.name, sec: 'ask', askContext: ctx, industry: true };
+  V().innerHTML = crumb([{ t: GROUPS[catIndex(c.name)[0]].name }, { t: c.name, go: 'cat:' + catIndex(c.name).join('-') }, { t: 'Ask Mr. Paul' }]) + `<div class="exhibit" id="exhibit"></div>`;
+  renderAsk($('exhibit')); toTop();
+}
+
+/* ---------- controls ---------- */
+$('bListen').onclick = listen;
+$('bPause').onclick = pauseRead;
+$('bStop').onclick = () => { stopRead(); say('Stopped.'); };
+$('bRestart').onclick = restartRead;
+$('bClose').onclick = () => {
+  stopRead(); stopMic(); closeBig();
+  const mp = $('morePanel'); if (mp && mp.innerHTML) { mp.innerHTML = ''; return; }
+  if ($('fLog')) { openSection('story'); return; }
+  if (state.view === 'company' && state.sec !== 'story') { openSection('story'); return; }
+  if (state.view === 'company' && state.cat && catIndex(state.cat)) { const [g, c] = catIndex(state.cat); lobby(g, c); return; }
+  home();
+};
+$('bStart').onclick = () => { stopMic(); home(); toTop(); };
+
+/* ---------- company names for the type-ahead boxes ---------- */
+(function () { const dl = document.createElement('datalist'); dl.id = 'allcos'; dl.innerHTML = ALLCOS.map(n => `<option value="${esc(n)}">`).join(''); document.body.appendChild(dl); })();
+
+/* ---------- fit the website frame ---------- */
+(function () { if (window.parent === window) return; let last = 0; const send = () => { const h = Math.ceil(document.body.getBoundingClientRect().height) + 2; if (Math.abs(h - last) > 4) { last = h; try { window.parent.postMessage({ lwToolHeight: h }, '*'); } catch (e) {} } }; try { new ResizeObserver(send).observe(document.body); } catch (e) { setInterval(send, 800); } window.addEventListener('load', send); send(); })();
+
+home();
+
+</script>
+</body>
+</html>

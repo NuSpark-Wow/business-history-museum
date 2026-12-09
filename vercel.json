@@ -1,0 +1,8 @@
+{
+  "functions": {
+    "api/museum.js": { "maxDuration": 300 },
+    "api/images.js": { "maxDuration": 60 },
+    "api/aiimage.js": { "maxDuration": 60 },
+    "api/speak.js": { "maxDuration": 60 }
+  }
+}
