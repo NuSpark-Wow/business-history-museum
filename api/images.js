@@ -144,7 +144,8 @@ Keep a photo ONLY if it is verifiably about this exact company:
 - It must show this company's own store, storefront, sign, interior, factory, product, vehicle, employees at work, founder, or its own advertising, AND the archive title or the picture itself must name or plainly show this company. A look-alike from another company does NOT fit (any five-and-dime is not Woolworth; any burger stand is not McDonald's).
 - If the exhibit asks for an INTERIOR ("inside"), keep only photos taken inside this company's own store, restaurant, office or plant.
 - If the exhibit names a person (founder or spokesperson), keep only photos of that exact person.
-- Reject photos of a different company with a similar name, modern photos when the exhibit is about an earlier era, and photos that are mostly text, blank, unclear, or sad or disturbing.
+- Unless the exhibit asks for it, reject photos where the store itself is not clearly visible: construction sites, empty lots, groundbreakings, demolitions, aerial views, parking lots, or the building after it closed and became something else.
+- Reject photos of a different company with a similar name (or a foreign company that shares the name, unless the exhibit is about it), modern photos when the exhibit is about an earlier era, and photos that are mostly text, blank, unclear, or sad or disturbing.
 When in doubt, leave it out: no photo is better than a wrong photo.
 Reply with only JSON like {"fits":[3,1]}: the numbers of the photos that fit, best first. Use {"fits":[]} if none fit.`;
 

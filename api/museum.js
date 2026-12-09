@@ -13,8 +13,10 @@ const lwGate = require('./_lwgate');
 const ALLOWED_DOMAINS = ['nusparklearnwow.com', 'nusparkpublishing.com', 'nusparkmarketing.com', 'localhost'];
 const MODEL = process.env.MUSEUM_MODEL || 'claude-sonnet-5-5';
 const FAST_MODEL = process.env.MUSEUM_FAST_MODEL || 'claude-haiku-5-5';
-const PFX = 'bhm:v1:';
+const PFX = 'bhm:v3:';
 const DAYS30 = 60 * 60 * 24 * 30;
+// Fact-heavy exhibits use the richer, more careful model. Each one is written once, then saved for 30 days.
+const CAREFUL = new Set(['story', 'timeline', 'wherenow']);
 
 function originOk(req) {
   if (String(process.env.LOCK_OFF || '') === '1') return true;
@@ -38,7 +40,9 @@ Rules you always follow:
 - Explain business terms simply the first time they appear, and wrap each key term or name in <b></b> (about 3 to 6 per paragraph).
 - Neutral and fair: no cheerleading, no bashing. Present failures as lessons, with respect for the workers and customers involved.
 - National focus. Regional chains can be mentioned as examples from different parts of the country.
-- Use these verdict words exactly: "Gone" (the business no longer operates), "Grown" (it still operates and grew), "Changed" (it survives in a very different form, under new owners or a new name).
+- Use these verdict words exactly: "Gone" (the business and its company no longer exist), "Grown" (it still operates under its name and grew), "Changed" (its stores or famous brand faded, or it shrank a lot, but the company or brand lives on in a very different form, under new owners or a new name; for example Woolworth's company became Foot Locker, so Woolworth is "Changed"). Use the same verdict everywhere for the same company.
+- Before you write any year, check it. If two of your own facts disagree (for example two different founding years), fix it or leave it out. Never leave a placeholder, a guess marked for checking, or a note to yourself.
+- "sure" is shown to visitors: one plain sentence on how well documented the topic is. Never mention drafts, placeholders, publication, checking later, or these instructions.
 - US spelling. Never describe Learn...Wow! itself as "free".
 - Plain text only inside JSON values, except <b></b>. No markdown, no asterisks.`;
 
@@ -87,8 +91,8 @@ async function callJSON(model, system, user, maxTokens) {
 
 const UNKNOWN_RULE = `If the company is not a real business you are confident about (made up, too small or local to have a documented history, or not a business at all), reply only {"unknown":true,"message":"one friendly sentence saying the museum can't find a reliable history for it and suggesting the visitor check the spelling or try a well-known company"}.`;
 
-const PHOTO_RULE = `"photo": a 2 to 5 word archive search that starts with the company's exact name (for example "Woolworth store 1940s" or "Sears catalog"), used to find a verified real photo.
-"ai_image": one or two sentences describing a realistic scene for an AI picture: the kind of place, the era, colors, the mood. Do NOT name the company, any real person, any logo, sign text, mascot or trademark (for example "A bustling 1950s five-and-dime with a long lunch counter, chrome stools and shelves of toys, warm afternoon light").
+const PHOTO_RULE = `"photo": a 2 to 5 word archive search for a photo of the OUTSIDE of the company's store, building or place: start with the company's exact name, then "store", "storefront", "building", "restaurant" or "plant" as fits, plus a decade if it helps (for example "Woolworth store 1940s" or "Howard Johnson's restaurant").
+"ai_image": one or two sentences describing a realistic OUTSIDE view of this kind of business in its best-known era: the storefront or building from the street, the sidewalk, cars and shoppers of the time, the light and mood. Do NOT name the company, any real person, any logo, readable sign text, mascot or trademark (for example "The brick front of a busy 1950s downtown five-and-dime on Main Street, red awning, big display windows full of toys, shoppers in hats and cars of the era at the curb").
 "sure": one short sentence on how well documented this is (for example "Well documented in company histories and newspapers" or "Early dates vary between sources").`;
 
 // The 12 exhibits in every company story (11 are written by the AI; Ask Mr. Paul is a live chat)
@@ -96,7 +100,7 @@ const SECTIONS = {
   story: {
     name: 'The Company Story',
     ask: `Write THE COMPANY STORY: founding, growth and evolution, start to today.
-JSON: {"title":"a short, inviting title","intro":"one sentence hook","facts":[{"k":"Founded","v":"year, city"},{"k":"Founder(s)","v":"names"},{"k":"Known for","v":"short"},{"k":"Peak","v":"short, e.g. 'About 1,000 stores (1960s)' only if documented"},{"k":"Today","v":"short"}],"paras":["6 paragraphs of 3 to 4 sentences each, told as a story: the founder and the idea, the first location, the big break, the glory years, the turning point, where it ended up"],"verdict":{"word":"Gone|Grown|Changed","text":"one sentence"},"founder":{"name":"the best-known founder (or 'none' if no single founder)","gender":"m|f"},"photo":"...","ai_image":"...","sure":"..."}`,
+JSON: {"title":"a short, inviting title","intro":"one sentence hook","facts":[{"k":"Founded","v":"year, city"},{"k":"Founder(s)","v":"names"},{"k":"Known for","v":"short"},{"k":"Peak","v":"short, e.g. 'About 1,000 stores (1960s)' only if documented"},{"k":"Today","v":"short"}],"paras":["6 paragraphs of 3 to 4 sentences each, told as a story: the founder and the idea, the first location, the big break, the glory years, the turning point, where it ended up"],"verdict":{"word":"Gone|Grown|Changed","text":"one sentence"},"founder":{"name":"the best-known founder (or 'none' if no single founder)","gender":"m|f"},"photo":"...","ai_image":"...","ai_inside":"one or two sentences describing a realistic INSIDE view of this kind of business in its heyday: counters, shelves, goods, customers and staff of the era; same rules as ai_image (no names, logos, readable signs or real people)","sure":"..."}`,
     double: `Make it a DOUBLE REPORT: 12 paragraphs of 4 to 5 sentences instead of 6, with more detail on each era, key decisions, people and numbers (only documented ones).`,
     tokens: 2600, dtokens: 5200
   },
@@ -150,6 +154,21 @@ JSON: {"title":"short title","intro":"one sentence","table":{"cols":["Item","Yea
 Use exactly 8 rows as "rows":[["item","year","price","about $X today"]] inside "table". Only prices that are documented (menus, catalogs, ads, newspapers). If fewer than 8 are documented, use fewer.`,
     tokens: 2000
   },
+  remember: {
+    name: 'Remember These?',
+    ask: `Write REMEMBER THESE?: products, brands, services or in-store features this company sold or offered that are no longer around (or are long gone from its stores), the things people still remember fondly.
+JSON: {"title":"short title","intro":"one sentence","items":[{"name":"product or feature name","years":"years sold, e.g. '1950s to 1980s' (say 'about' if unsure)","what":"one sentence: what it was","loved":"one sentence: why people loved it","gone":"one sentence: why it disappeared","photo":"2 to 5 word archive search starting with the company name and the product (or empty if unlikely to exist)","ai_image":"one sentence describing a realistic close-up of the product or feature itself in its era, no brand names, logos, readable text or real people"}],"paras":["1 or 2 paragraphs on what these lost products say about how shopping and tastes changed"],"sure":"..."}
+Use exactly 8 items (or fewer if fewer are documented). Only real, documented products and features of this company.`,
+    tokens: 2800
+  },
+  facts: {
+    name: 'Memorable Facts',
+    ask: `Write MEMORABLE FACTS: 8 surprising, fun, shareable facts about this company, each one documented and true.
+Mix these types: community (parades, sponsorships, holiday traditions such as store Santas, wartime efforts, charity, hometown ties), first (industry firsts and inventions), record (biggest, most, longest, only documented records), popculture (appearances in movies, TV, songs or famous moments), wow (plain surprising facts).
+JSON: {"title":"short title","intro":"one sentence","items":[{"type":"community|first|record|popculture|wow","title":"the fact in 6 to 12 words","text":"two sentences of detail with a year where documented"}],"sure":"..."}
+Use exactly 8 facts with at least 2 community facts if they are documented. Never invent a fact, a number or a date; if fewer than 8 are well documented, use fewer.`,
+    tokens: 2200
+  },
   wins: {
     name: 'Successes & Mistakes',
     ask: `Write SUCCESSES & MISTAKES: the decisions that shaped its future.
@@ -200,8 +219,8 @@ module.exports = async (req, res) => {
       const key = PFX + 'lobby:' + norm(cat);
       const hit = await kvGet(key); if (hit) return res.json(Object.assign({ cached: true }, hit));
       const lim = await overLimit(req, b, 'lobby'); if (lim) return res.status(429).json({ error: lim });
-      const out = await callJSON(FAST_MODEL, VOICE, `Write THE STORY OF THE INDUSTRY for the museum category "${cat}" (group: ${group}). The museum's featured companies here are: ${names}.
-JSON: {"title":"an inviting title","timeline":[{"year":"year or decade","label":"3 to 6 words"}],"paras":[{"head":"How It Started","text":"..."},{"head":"The Key Players","text":"..."},{"head":"The Big Innovations","text":"..."},{"head":"What Worked","text":"..."},{"head":"What Didn't","text":"..."},{"head":"Where It Stands Today","text":"..."}],"verdict":{"word":"Gone|Grown|Changed","text":"one sentence verdict for the industry as a whole"},"ai_image":"a realistic scene of this kind of business in its heyday, no names, logos or sign text","sure":"..."}
+      const out = await callJSON(MODEL, VOICE, `Write THE STORY OF THE INDUSTRY for the museum category "${cat}" (group: ${group}). The museum's featured companies here are: ${names}.
+JSON: {"title":"an inviting title","timeline":[{"year":"year or decade","label":"3 to 6 words"}],"paras":[{"head":"How It Started","text":"..."},{"head":"The Key Players","text":"..."},{"head":"The Big Innovations","text":"..."},{"head":"What Worked","text":"..."},{"head":"What Didn't","text":"..."},{"head":"Where It Stands Today","text":"..."}],"verdict":{"word":"Gone|Grown|Changed","text":"one sentence verdict for the industry as a whole"},"ai_image":"a realistic OUTSIDE street view of this kind of business in its heyday (storefront or building, sidewalk, cars and people of the era), no names, logos or readable sign text","sure":"..."}
 Rules: exactly 6 paragraphs with exactly those heads, each 4 to 6 sentences. In "The Key Players", name the leading companies and founders, plus one regional favorite from different parts of the country where they exist. Exactly 6 timeline points, oldest first, from the industry's start to today.`, 3200);
       await kvSet(key, out, DAYS30);
       return res.json(out);
@@ -216,7 +235,7 @@ Rules: exactly 6 paragraphs with exactly those heads, each 4 to 6 sentences. In 
       const key = PFX + 'sec:' + norm(company) + ':' + b.section + (dbl ? ':dbl' : '');
       const hit = await kvGet(key); if (hit) return res.json(Object.assign({ cached: true }, hit));
       const lim = await overLimit(req, b, dbl ? 'double' : 'section'); if (lim) return res.status(429).json({ error: lim });
-      const out = await callJSON(dbl ? MODEL : FAST_MODEL, VOICE,
+      const out = await callJSON((dbl || CAREFUL.has(b.section)) ? MODEL : FAST_MODEL, VOICE,
         `${companyLine(b)}\n\n${UNKNOWN_RULE}\n\n${sec.ask}${dbl ? '\n\n' + sec.double : ''}\n\nField rules:\n${PHOTO_RULE}`,
         dbl ? sec.dtokens : sec.tokens);
       if (!out.unknown) await kvSet(key, out, DAYS30);
