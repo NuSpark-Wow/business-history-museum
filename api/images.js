@@ -10,7 +10,7 @@
 // documents are skipped. If nothing fits, it retries with shorter searches: without the
 // year, then just the names.
 // v5: when the free archives have fewer than two good photos for a scene, the best photos from a
-// Google Images search (Serper; needs SERPER_API_KEY in Vercel) are added, credited with their website
+// Brave image search (; needs BRAVE_API_KEY in Vercel) are added, credited with their website
 // and a link back. They go through the same photo check as the archive photos.
 // Add &debug=1 to the address to see what each source found.
 
@@ -247,15 +247,15 @@ async function wantToSearch(want, scene) {
   return [clean(j.query), clean(j.backup)].filter(Boolean);
 }
 
-// Google Images through Serper. Stock-photo sellers, shops and social sites are skipped.
+// Web photos through Brave image search. Stock-photo sellers, shops and social sites are skipped.
 const SKIP_SITES = /(fbsbx|facebook|instagram|tiktok|twitter|x\.com|threads\.net|pinterest|pinimg|shutterstock|alamy|gettyimages|istockphoto|dreamstime|depositphotos|123rf|stock\.adobe|agefotostock|bigstock|vectorstock|freepik|ebay|amazon\.com|etsy|walmart|redbubble|teepublic|worthpoint)/i;
 async function fromWeb(q) {
-  const key = String(process.env.SERPER_API_KEY || "").trim(); if (!key) return [];
-  const ask = safe => fetch("https://google.serper.dev/images", { method: "POST", signal: AbortSignal.timeout(8000),
+  const key = String(process.env.BRAVE_API_KEY || "").trim(); if (!key) return [];
+  const ask = safe => braveImageFetch({ method: "POST", signal: AbortSignal.timeout(8000),
     headers: { "X-API-KEY": key, "content-type": "application/json" },
     body: JSON.stringify(safe ? { q, num: 20, gl: "us", hl: "en", safe: "active" } : { q, num: 20, gl: "us", hl: "en" }) });
   let r = await ask(true); if (r.status === 400) r = await ask(false);
-  if (!r.ok) throw new Error("serper " + r.status);
+  if (!r.ok) throw new Error("brave " + r.status);
   const out = [];
   for (const it of (await r.json()).images || []) {
     const title = strip(it.title);
@@ -282,7 +282,7 @@ async function findFor(q, scene, log, debug) {
     }
   }
   // fewer than two good archive photos: add the best checked photos from the web
-  if (images.length < 2 && look && process.env.SERPER_API_KEY) {
+  if (images.length < 2 && look && process.env.BRAVE_API_KEY) {
     try {
       const web = await fromWeb(q);
       if (debug) log.push({ web_search: q, found: web.length });
@@ -329,7 +329,8 @@ module.exports = async (req, res) => {
   if (!q || BAD.test(q)) return res.json({ images: [] });
   const { images: found, checked, t } = await findFor(q, scene, log, debug);
   const images = found.slice(0, 4);
-  res.setHeader("Cache-Control", debug ? "no-store" : (images.length || checked) ? "public, s-maxage=604800" : "s-maxage=3600");
+  // Brave web photos are never cached (their terms)
+  res.setHeader("Cache-Control", (debug || images.some(i => i.web)) ? "no-store" : (images.length || checked) ? "public, s-maxage=604800" : "s-maxage=3600");
   return res.json(debug ? { images, checked, terms: t, log } : { images, checked });
 };
 
@@ -356,4 +357,28 @@ function blockRequest(res) {
   res.statusCode = 403;
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify({ error: "not_allowed", message: "This tool only works on NuSpark websites." }));
+}
+
+
+// ---------- Brave image search ----------
+// Web photos come from Brave Image Search (needs BRAVE_API_KEY in this Vercel project). The answer is put in the
+// same shape the code above already reads (images: imageUrl, thumbnailUrl, title, link, domain, source, imageWidth).
+// Brave's terms don't allow storing these results, so web photos are never saved or cached.
+async function braveImageFetch(opts) {
+  const fake = (status, data) => ({ ok: status >= 200 && status < 300, status, json: async () => data, text: async () => JSON.stringify(data), clone() { return fake(status, data); } });
+  let q = "", n = 20;
+  try { const b = JSON.parse((opts && opts.body) || "{}"); q = String(b.q || ""); n = Math.min(Math.max(parseInt(b.num, 10) || 20, 1), 100); } catch (e) {}
+  const key = String(process.env.BRAVE_API_KEY || "").trim();
+  if (!key || !q) return fake(key ? 400 : 401, { images: [] });
+  const r = await fetch("https://api.search.brave.com/res/v1/images/search?safesearch=strict&count=" + n + "&q=" + encodeURIComponent(q),
+    { headers: { "Accept": "application/json", "X-Subscription-Token": key }, signal: (opts && opts.signal) || AbortSignal.timeout(8000) });
+  if (!r.ok) return fake(r.status, { images: [] });
+  const d = await r.json();
+  const images = (d.results || []).map(x => {
+    const p = x.properties || {}, t = x.thumbnail || {}; let domain = "";
+    try { domain = new URL(x.url).hostname.replace(/^www\./, ""); } catch (e) {}
+    return { imageUrl: p.url || "", thumbnailUrl: t.src || "", title: x.title || "", link: x.url || "", domain, source: x.source || domain,
+      imageWidth: p.width || t.width || 0, imageHeight: p.height || t.height || 0 };
+  });
+  return fake(200, { images });
 }
